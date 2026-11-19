@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# database dumps (backups, not versioned: tens of MB)
+results/db/

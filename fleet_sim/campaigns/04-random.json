@@ -1,0 +1,17 @@
+{
+  "id": "stress-random-v2",
+  "name": "Random sampling of the operating envelope",
+  "description": "600 scenarios with parameters drawn uniformly over the operating envelope (ranges extend those of the Terrenzi thesis), for a regression model of failure probability.",
+  "generator": {
+    "type": "random",
+    "n": 600,
+    "rng_seed": 2026,
+    "params": {
+      "traffic_density": {"min": 0.05, "max": 0.35},
+      "accident_prob": {"min": 0.0, "max": 0.2},
+      "passengers": {"int": [0, 6]},
+      "map": {"choice": [3, 4, 5, 6]}
+    },
+    "fixed": {"horizon": 2500}
+  }
+}

@@ -1,0 +1,77 @@
+name: iseauto-fleet-sim
+
+# docker compose up -d --scale worker=4    database + orchestrator API + 4 simulation workers
+# docker compose run --rm cli --seeds 0:10 --summary-only     one-off runs without the queue
+
+x-db-url: &db-url postgresql://iseauto:iseauto@db:5432/iseauto
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: iseauto
+      POSTGRES_PASSWORD: iseauto  # local development only
+      POSTGRES_DB: iseauto
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iseauto -d iseauto"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: orchestrator/Dockerfile
+    image: iseauto-orchestrator
+    environment:
+      DATABASE_URL: *db-url
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./worker
+    image: iseauto-worker
+    entrypoint: ["python", "-m", "iseauto_sim.worker"]
+    environment:
+      DATABASE_URL: *db-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 60s  # let the current episode finish and be stored
+
+  cli:  # the worker image used directly: docker compose run --rm cli ...
+    image: iseauto-worker
+    environment:
+      DATABASE_URL: *db-url
+    volumes:
+      - ./results:/out
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["cli"]
+
+  analysis:  # docker compose run --rm analysis   -> results/analysis/
+    build: ./analysis
+    image: iseauto-analysis
+    environment:
+      DATABASE_URL: *db-url
+    volumes:
+      - ./analysis:/analysis
+      - ./results:/out
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["analysis"]
+
+volumes:
+  pgdata:

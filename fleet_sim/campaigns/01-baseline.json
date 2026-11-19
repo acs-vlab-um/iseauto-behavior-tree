@@ -1,0 +1,10 @@
+{
+  "id": "stress-baseline",
+  "name": "Baseline (reference thesis setup)",
+  "description": "Same setup as the La Russa thesis: 5 random blocks, traffic density 0.14, horizon 2000, scenario seeds 10-1009. Comparison point for the success rate reported there (81.8%).",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 10, "count": 1000},
+    "fixed": {"map": 5, "traffic_density": 0.14, "horizon": 2000}
+  }
+}

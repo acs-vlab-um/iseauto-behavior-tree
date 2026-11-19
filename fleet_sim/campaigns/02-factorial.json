@@ -1,0 +1,15 @@
+{
+  "id": "stress-factorial-v2",
+  "name": "Factorial: traffic x accidents x passengers",
+  "description": "Full 4x3x3 factorial design on 5-block maps. Every cell uses the same 25 scenario seeds, so cells can be compared pairwise (common random numbers).",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 10, "count": 25},
+    "params": {
+      "traffic_density": [0.05, 0.15, 0.25, 0.35],
+      "accident_prob": [0.0, 0.1, 0.2],
+      "passengers": [0, 3, 6]
+    },
+    "fixed": {"map": 5, "horizon": 2000}
+  }
+}

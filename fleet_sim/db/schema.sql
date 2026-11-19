@@ -1,0 +1,127 @@
+-- iseauto-fleet-sim relational schema (PostgreSQL 16).
+--
+--   campaigns 1─* jobs 1─* runs 1─* events
+--                               1─* telemetry
+--
+-- * jobs   : one row per JobSpec (one episode to simulate). Also the work queue:
+--            workers claim the oldest queued row with FOR UPDATE SKIP LOCKED and hold it
+--            for a lease; the orchestrator re-queues jobs whose lease expired (dead worker).
+-- * runs   : one row per execution attempt of a job (a crashed worker may retry).
+-- * events : collisions / out-of-road moments inside a run.
+-- * telemetry : sampled ego state time series of a run.
+-- Job parameters are stored as typed columns (for SQL analysis) and as the full
+-- JobSpec in `spec` (so the exact input can always be re-run).
+
+CREATE TABLE IF NOT EXISTS campaigns (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    description  TEXT,
+    generator    JSONB,                       -- how the jobs were generated (grid, random, LLM, ...)
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id               TEXT PRIMARY KEY,         -- JobSpec.job_id
+    seq              BIGSERIAL,                -- FIFO order of the queue
+    campaign_id      TEXT REFERENCES campaigns(id) ON DELETE CASCADE,
+    spec             JSONB NOT NULL,
+    seed             INTEGER NOT NULL,
+    map              TEXT NOT NULL,            -- block count ("5") or block string ("OXCS")
+    traffic_density  REAL NOT NULL,
+    accident_prob    REAL NOT NULL,
+    passengers       SMALLINT NOT NULL,
+    horizon          INTEGER NOT NULL,
+    policy           TEXT NOT NULL,
+    policy_seed      BIGINT NOT NULL,          -- effective seed (defaults to `seed`)
+    profile          TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'queued'
+                     CHECK (status IN ('queued', 'running', 'done', 'failed', 'cancelled')),
+    attempts         SMALLINT NOT NULL DEFAULT 0,
+    max_attempts     SMALLINT NOT NULL DEFAULT 3,
+    claimed_by       TEXT,                     -- worker id holding the job
+    lease_until      TIMESTAMPTZ,              -- claim expires after this instant
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at       TIMESTAMPTZ,
+    finished_at      TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS jobs_campaign_idx ON jobs (campaign_id);
+CREATE INDEX IF NOT EXISTS jobs_queue_idx ON jobs (seq) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS jobs_lease_idx ON jobs (lease_until) WHERE status = 'running';
+
+CREATE TABLE IF NOT EXISTS runs (
+    id                 BIGSERIAL PRIMARY KEY,
+    job_id             TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    outcome            TEXT NOT NULL
+                       CHECK (outcome IN ('success', 'collision', 'out_of_road', 'timeout', 'other', 'error')),
+    outcome_legacy     TEXT NOT NULL,
+    final_flags        JSONB NOT NULL,
+    steps              INTEGER NOT NULL,
+    sim_time_s         REAL NOT NULL,
+    wall_time_s        REAL NOT NULL,
+    route_completion   REAL NOT NULL,
+    distance_m         REAL NOT NULL,
+    ego_mass_kg        REAL NOT NULL,
+    max_speed_kmh      REAL NOT NULL,
+    mean_speed_kmh     REAL NOT NULL,
+    max_decel_mps2     REAL NOT NULL,
+    min_dist_m         REAL,
+    traffic_vehicles   INTEGER NOT NULL,
+    worker_host        TEXT,
+    worker_id          TEXT,                   -- host-pid of the worker process
+    worker_version     TEXT,
+    metadrive_version  TEXT,
+    error              TEXT,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS runs_job_idx ON runs (job_id);
+CREATE INDEX IF NOT EXISTS runs_outcome_idx ON runs (outcome);
+
+CREATE TABLE IF NOT EXISTS events (
+    run_id     BIGINT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    step       INTEGER NOT NULL,
+    t          REAL NOT NULL,
+    kind       TEXT NOT NULL,
+    x          REAL NOT NULL,
+    y          REAL NOT NULL,
+    speed_kmh  REAL NOT NULL,
+    PRIMARY KEY (run_id, step, kind)
+);
+
+CREATE TABLE IF NOT EXISTS telemetry (
+    run_id          BIGINT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    step            INTEGER NOT NULL,
+    t               REAL NOT NULL,
+    x               REAL NOT NULL,
+    y               REAL NOT NULL,
+    heading         REAL NOT NULL,
+    speed_kmh       REAL NOT NULL,
+    steering        REAL NOT NULL,
+    throttle_brake  REAL NOT NULL,
+    min_dist_m      REAL,
+    PRIMARY KEY (run_id, step)
+);
+
+-- Latest successful-or-not attempt of every job, with its parameters: the table to analyse.
+CREATE OR REPLACE VIEW v_results AS
+SELECT DISTINCT ON (j.id)
+       j.campaign_id, j.id AS job_id, j.seed, j.map, j.traffic_density, j.accident_prob,
+       j.passengers, j.horizon, j.policy, j.policy_seed, j.profile,
+       r.id AS run_id, r.outcome, r.outcome_legacy, r.steps, r.sim_time_s, r.wall_time_s,
+       r.route_completion, r.distance_m, r.ego_mass_kg, r.max_speed_kmh, r.mean_speed_kmh,
+       r.max_decel_mps2, r.min_dist_m, r.traffic_vehicles, r.worker_host, r.created_at
+FROM jobs j
+JOIN runs r ON r.job_id = j.id
+ORDER BY j.id, r.created_at DESC, r.id DESC;
+
+-- SR / CR / ORR / TR per campaign, as in the reference theses (errors excluded from the rates).
+CREATE OR REPLACE VIEW v_campaign_summary AS
+SELECT campaign_id,
+       count(*) FILTER (WHERE outcome <> 'error')                          AS episodes,
+       count(*) FILTER (WHERE outcome = 'error')                           AS errors,
+       round(avg((outcome = 'success')::int)     FILTER (WHERE outcome <> 'error') * 100, 1) AS success_rate,
+       round(avg((outcome = 'collision')::int)   FILTER (WHERE outcome <> 'error') * 100, 1) AS collision_rate,
+       round(avg((outcome = 'out_of_road')::int) FILTER (WHERE outcome <> 'error') * 100, 1) AS out_of_road_rate,
+       round(avg((outcome = 'timeout')::int)     FILTER (WHERE outcome <> 'error') * 100, 1) AS timeout_rate,
+       round(avg(wall_time_s)::numeric, 2)                                 AS mean_wall_s
+FROM v_results
+GROUP BY campaign_id;

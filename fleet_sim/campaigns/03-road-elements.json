@@ -1,0 +1,11 @@
+{
+  "id": "stress-road-elements",
+  "name": "Road elements: single-block-type maps",
+  "description": "Maps made of four blocks of one type (straight, curve, X and T intersection, roundabout, ramp) with the same 50 seeds and traffic 0.14, to isolate which road element causes failures.",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 10, "count": 50},
+    "params": {"map": ["SSSS", "CCCC", "XXXX", "TTTT", "OOOO", "RRRR"]},
+    "fixed": {"traffic_density": 0.14, "horizon": 2500}
+  }
+}

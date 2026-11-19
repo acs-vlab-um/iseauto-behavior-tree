@@ -1,0 +1,11 @@
+{
+  "id": "stress-policies",
+  "name": "Driving policy comparison on the baseline scenarios",
+  "description": "First 200 baseline scenarios (seeds 10-209, 5 blocks, traffic 0.14) driven by the deterministic expert and by MetaDrive's rule-based IDM policy, to compare with the stochastic expert of stress-baseline and to explain the reference thesis' 0% out-of-road rate.",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 10, "count": 200},
+    "params": {"policy": ["expert_deterministic", "idm"]},
+    "fixed": {"map": 5, "traffic_density": 0.14, "horizon": 2000}
+  }
+}
