@@ -480,6 +480,208 @@ def telemetry_section():
     save(fig, "telemetry-cases")
 
 
+# ---------------------------------------------------------------- fleet
+FLEET = "stress-fleet"
+
+
+def fleet_section():
+    """Several shuttles in the same scene (fleet.py): every shuttle's outcome, from v_shuttle_results."""
+    with psycopg.connect(DB) as conn:
+        cur = conn.execute("SELECT seed, num_shuttles, shuttle, outcome, steps, crash_with "
+                           "FROM v_shuttle_results WHERE campaign_id = %s", (FLEET,))
+        sh = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
+    if sh.empty:
+        return
+    if (sh.outcome == "error").any():
+        raise SystemExit("error outcomes in the fleet campaign: retry or exclude them first")
+    sh["success"] = (sh.outcome == "success").astype(int)
+    sizes = sorted(sh.num_shuttles.unique())
+    seeds = sorted(sh.seed.unique())
+    md.extend(["## 8. Più shuttle nella stessa scena", "",
+               f"{len(seeds)} scenari della baseline (seed {min(seeds)}-{max(seeds)}) con "
+               + ", ".join(str(n) for n in sizes) + " shuttle in colonna (ambiente multi-agente di MetaDrive; "
+               "la condizione con 1 shuttle usa lo stesso ambiente).", "",
+               "### Esito di tutti gli shuttle", "",
+               "Gli shuttle dello stesso episodio non sono indipendenti: gli intervalli sono indicativi.", ""])
+    sh["flotta"] = sh.num_shuttles.map(lambda n: f"{n} shuttle")
+    md.extend(outcome_table(sh.sort_values(["num_shuttles", "seed", "shuttle"]), "flotta"))
+
+    md.extend(["", "### Collisioni con un veicolo: con chi", "",
+               "Veicolo più vicino nel passo precedente l'urto.", "",
+               "| flotta | collisioni con veicoli | con un altro shuttle | con il traffico |", "|---|---|---|---|"])
+    for n in sizes:
+        c = sh[(sh.num_shuttles == n) & sh.crash_with.notna()]
+        k = int((c.crash_with == "shuttle").sum())
+        md.append(f"| {n} shuttle | {len(c)} | {k} | {len(c) - k} |")
+
+    md.extend(["", "### Episodi in cui tutti gli shuttle arrivano", "", "| flotta | episodi | tutti arrivati |",
+               "|---|---|---|"])
+    for n in sizes:
+        e = sh[sh.num_shuttles == n].groupby("seed").success.min()
+        md.append(f"| {n} shuttle | {len(e)} | {pct(int(e.sum()), len(e))} |")
+
+    md.extend(["", "### Successo per posizione nella colonna", "",
+               "Shuttle 0 è l'ultimo della colonna; quello con l'indice più alto è in testa.", "",
+               "| flotta | shuttle | successo | collisione | urti con un altro shuttle |", "|---|---|---|---|---|"])
+    for (n, i), g in sh.groupby(["num_shuttles", "shuttle"]):
+        md.append(f"| {n} shuttle | {i}{' (testa)' if i == n - 1 and n > 1 else ''} | "
+                  f"{pct(int(g.success.sum()), len(g))} | {100 * (g.outcome == 'collision').mean():.0f}% | "
+                  f"{int((g.crash_with == 'shuttle').sum())} |")
+
+    # Shuttle 0 starts at the same point in every condition: a paired comparison over the same seeds.
+    s0 = sh[sh.shuttle == 0]
+    md.extend(["", "### Shuttle 0 (stessa partenza in ogni condizione): confronto appaiato", "",
+               "| confronto (McNemar) | coppie | successo solo con A | successo solo con B | p |",
+               "|---|---|---|---|---|"])
+    for n in sizes[1:]:
+        k, only_a, only_b, p = paired_mcnemar(s0, "num_shuttles", sizes[0], n, ["seed"])
+        md.append(f"| {sizes[0]} vs {n} shuttle | {k} | {only_a} | {only_b} | {p:.3g} |")
+    md.append("")
+
+    groups = []
+    for n in sizes:
+        g = sh[sh.num_shuttles == n]
+        groups.append((f"{n} shuttle (tutti)", {o: (g.outcome == o).mean() for o in OUTCOMES}))
+    for n in sizes:
+        g = s0[s0.num_shuttles == n]
+        groups.append((f"{n} shuttle (shuttle 0)", {o: (g.outcome == o).mean() for o in OUTCOMES}))
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    stacked_outcomes(ax, groups)
+    save(fig, "fleet")
+
+
+# ---------------------------------------------------------------- LLM scenarios vs random sampling
+LLM, RANDOM_SC = "stress-llm-terrenzi", "stress-random-scenarios"
+# Terrenzi thesis, Tab. 5.1/5.2: SR, CR, ORR, TR (%) of the 4 Gemini scenarios, 50 episodes each.
+TERRENZI = {"OXCS": (12, 82, 6, 0), "OXCT": (14, 78, 8, 0), "CCSS": (24, 64, 6, 6), "TTRR": (50, 46, 2, 2)}
+BLOCKS = "SCXTOR"
+
+
+def scenario_key(df):
+    return (df["map"] + " t" + df.traffic_density.round(2).astype(str) + " a" + df.accident_prob.round(2).astype(str)
+            + " p" + df.passengers.astype(str))
+
+
+def llm_section():
+    with psycopg.connect(DB) as conn:
+        cur = conn.execute(
+            "SELECT campaign_id, seed, map, traffic_density, accident_prob, passengers, profile, outcome, "
+            "outcome_legacy FROM v_results WHERE campaign_id = ANY(%s)", ([LLM, RANDOM_SC],))
+        d = pd.DataFrame(cur.fetchall(), columns=[c.name for c in cur.description])
+    if d.empty or not (d.campaign_id == RANDOM_SC).any():
+        return
+    if (d.outcome == "error").any():
+        raise SystemExit("error outcomes in the LLM campaigns: retry or exclude them first")
+    d["success"] = (d.outcome == "success").astype(int)
+    d["scenario"] = scenario_key(d)
+    llm = d[d.campaign_id == LLM]
+    rnd = d[d.campaign_id == RANDOM_SC]
+    n_seeds = rnd.seed.nunique()
+
+    md.extend(["## 9. Scenari generati da LLM e campionamento casuale", "",
+               f"I 4 scenari generati da Gemini nella tesi di Terrenzi e {rnd.scenario.nunique()} scenari estratti "
+               "a caso nello stesso spazio di parametri concesso all'LLM (mappa di 4 blocchi qualsiasi, traffico "
+               "0,15-0,25, ostacoli 0-0,2, passeggeri 0-6). Ogni scenario gira sugli stessi "
+               f"{n_seeds} seed, orizzonte 2500.", "",
+               "### Replica degli scenari LLM", "",
+               "`strict` corrisponde all'ambiente dello script di Terrenzi (valori predefiniti di MetaDriveEnv); "
+               "`legacy` è la sua classificazione (il contatto con il marciapiede conta come collisione).", "",
+               "| scenario | Terrenzi SR / CR / ORR / TR | reference: SR / CR / ORR / TR | strict: SR / CR / ORR / TR "
+               "| strict, legacy: SR / CR |", "|---|---|---|---|---|"])
+
+    def rates(g, col="outcome"):
+        return [100 * (g[col] == o).mean() for o in OUTCOMES]
+
+    for m, ref in TERRENZI.items():
+        row = [f"| {m} | " + " / ".join(f"{v:.0f}" for v in ref)]
+        for prof in ("reference", "strict"):
+            g = llm[(llm["map"] == m) & (llm.profile == prof)]
+            row.append(" / ".join(f"{v:.0f}" for v in rates(g)))
+        g = llm[(llm["map"] == m) & (llm.profile == "strict")]
+        lg = rates(g, "outcome_legacy")
+        row.append(f"{lg[0]:.0f} / {lg[1]:.0f}")
+        md.append(" | ".join(row) + " |")
+
+    # Per-scenario success rate, reference profile (same as the random scenarios).
+    llm_ref = llm[llm.profile == "reference"]
+    sr_llm = llm_ref.groupby("map").success.mean()
+    sr_rnd = rnd.groupby("scenario").success.mean().sort_values()
+    md.extend(["", "### Gli scenari LLM nella distribuzione degli scenari casuali", "",
+               f"Successo per scenario ({n_seeds} episodi ciascuno). Scenari casuali: mediana "
+               f"{100 * sr_rnd.median():.0f}%, quartili {100 * sr_rnd.quantile(.25):.0f}-{100 * sr_rnd.quantile(.75):.0f}%, "
+               f"minimo {100 * sr_rnd.min():.0f}%; critici (successo < 50%): {(sr_rnd < .5).sum()} su {len(sr_rnd)}.", "",
+               "| scenario LLM | successo | scenari casuali con successo minore o uguale |", "|---|---|---|"])
+    for m, v in sr_llm.sort_values().items():
+        md.append(f"| {m} | {pct(int(llm_ref[llm_ref['map'] == m].success.sum()), n_seeds)} | "
+                  f"{(sr_rnd <= v + 1e-9).sum()} su {len(sr_rnd)} |")
+
+    # How likely are 4 random scenarios to be, on average, as critical as the 4 LLM ones?
+    rng = np.random.default_rng(0)
+    vals = sr_rnd.values
+    draws = np.array([vals[rng.choice(len(vals), 4, replace=False)].mean() for _ in range(100_000)])
+    p_mean = (draws <= sr_llm.mean() + 1e-9).mean()
+    crit = np.array([(vals[rng.choice(len(vals), 4, replace=False)] < .5).sum() for _ in range(100_000)])
+    k_llm = int((sr_llm < .5).sum())
+
+    def p_str(x, n=len(draws)):
+        return f"< {1 / n:.0e}" if x == 0 else f"= {x:.3g}"
+
+    md.extend(["", f"Successo medio dei 4 scenari LLM: {100 * sr_llm.mean():.1f}%; dei {len(vals)} scenari casuali: "
+               f"{100 * vals.mean():.1f}%. Probabilità che 4 scenari casuali (estratti dai {len(vals)}) abbiano un "
+               f"successo medio non superiore: p {p_str(p_mean)}. Scenari critici: {k_llm} su 4 per l'LLM; "
+               f"P(almeno {k_llm} su 4 a caso) {p_str((crit >= k_llm).mean())}.", ""])
+
+    md.extend(["| campione | episodi | fallimenti |", "|---|---|---|",
+               f"| scenari LLM | {len(llm_ref)} | {pct(int((1 - llm_ref.success).sum()), len(llm_ref))} |",
+               f"| scenari casuali | {len(rnd)} | {pct(int((1 - rnd.success).sum()), len(rnd))} |", ""])
+
+    # Do the parameters explain it? Model failure on the random scenarios, predict the LLM ones.
+    def features(g):
+        f = g.copy()
+        for b in BLOCKS:
+            f[f"n_{b}"] = f["map"].str.count(b)
+        f["failure"] = 1 - f.success
+        return f
+    fr = features(rnd)
+    terms = "I(traffic_density * 10) + I(accident_prob * 10) + passengers + n_C + n_X + n_T + n_O + n_R"
+    fit = smf.logit(f"failure ~ {terms}", fr).fit(disp=False, cov_type="cluster",
+                                                     cov_kwds={"groups": fr.scenario.astype("category").cat.codes})
+    names = {"I(traffic_density * 10)": "traffico (+0,1)", "I(accident_prob * 10)": "prob. incidente (+0,1)",
+             "passengers": "passeggero in più", "n_C": "curva (vs rettilineo)", "n_X": "incrocio a X",
+             "n_T": "incrocio a T", "n_O": "rotonda", "n_R": "rampa"}
+    md.extend(["### Quanto contano i parametri", "",
+               "Regressione logistica del fallimento sugli scenari casuali (errori standard raggruppati per "
+               f"scenario; pseudo-R2 di McFadden = {fit.prsquared:.3f}). I blocchi sono contati rispetto al rettilineo.", ""])
+    md.extend(odds_table(fit, names))
+    fl = features(llm_ref).drop_duplicates("map")
+    pred = fit.predict(fl)
+    md.extend(["", "| scenario LLM | successo osservato | successo previsto dal modello |", "|---|---|---|"])
+    for (_, row), pf in zip(fl.iterrows(), pred):
+        md.append(f"| {row['map']} | {100 * sr_llm[row['map']]:.0f}% | {100 * (1 - pf):.0f}% |")
+    md.append("")
+
+    # Figure: random scenarios sorted by success, LLM scenarios marked.
+    fig, ax = plt.subplots(figsize=(7, 3.4))
+    x = np.arange(len(sr_rnd))
+    ax.scatter(x, 100 * sr_rnd.values, s=22, color=SERIES[0], label="scenari casuali", zorder=3)
+    # scenarios with the same success rate share one marker and one label
+    groups = sr_llm.groupby(sr_llm).groups
+    for i, (v, maps) in enumerate(sorted(groups.items())):
+        pos = np.searchsorted(sr_rnd.values, v) - 0.5
+        ax.scatter([pos], [100 * v], s=70, marker="D", color=SERIES[1], edgecolor=SURFACE, linewidth=1.5,
+                   zorder=4, label="scenari LLM (Terrenzi)" if i == 0 else None)
+        # labels above the points, staggered so that close points do not overlap
+        ax.annotate(", ".join(sorted(maps)), (pos, 100 * v), textcoords="offset points",
+                    xytext=(0, 22 + 14 * (i % 2)), ha="center", fontsize=8, color=INK,
+                    arrowprops=dict(arrowstyle="-", color=INK2, linewidth=0.6, shrinkA=1, shrinkB=5))
+    ax.axhline(50, color=INK2, linewidth=0.8, linestyle="--")
+    ax.set_ylim(0, 100)
+    ax.set_xticks([])
+    style(ax, xlabel=f"scenari ordinati per successo ({n_seeds} episodi ciascuno)", ylabel="successo (%)")
+    ax.legend(frameon=False, fontsize=9, labelcolor=INK, loc="upper left")
+    save(fig, "llm-vs-random")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     df = load()
@@ -492,6 +694,8 @@ def main():
     random_campaign(df)
     policies(df)
     telemetry_section()
+    fleet_section()
+    llm_section()
     (OUT / "summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))
 

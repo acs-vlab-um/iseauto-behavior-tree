@@ -21,6 +21,8 @@ SCENARIO_POOL = 10_000
 
 POLICIES = ("expert", "expert_deterministic", "idm")
 
+MAX_SHUTTLES = 6  # convoy on the first road of the map, 10 m apart (see fleet.py)
+
 # Environment profiles: which MetaDrive settings decide when an episode fails.
 #  "reference": the settings of metadrive/examples/drive_in_single_agent_env.py, the script in the
 #               supervisor's instructions and used by the reference theses (leaving the planned route
@@ -55,6 +57,10 @@ class JobSpec:
     # scenario with different stochastic rollouts.
     policy_seed: Optional[int] = None
     profile: str = "reference"  # see PROFILES
+    # None: the single-shuttle environment used by all stress-test campaigns.
+    # 1..MAX_SHUTTLES: that many shuttles share the scene, in MetaDrive's multi-agent environment
+    # (1 is the control condition of a fleet campaign: same environment, no other shuttle). See fleet.py.
+    num_shuttles: Optional[int] = None
     job_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     campaign_id: Optional[str] = None
 
@@ -81,6 +87,9 @@ class JobSpec:
             raise JobValidationError(f"policy must be one of {POLICIES}, got {self.policy!r}")
         if self.policy_seed is not None and not 0 <= self.policy_seed < 2**32:
             raise JobValidationError(f"policy_seed must be in [0, 2**32), got {self.policy_seed}")
+        if self.num_shuttles is not None and (isinstance(self.num_shuttles, bool)
+                                              or not 1 <= self.num_shuttles <= MAX_SHUTTLES):
+            raise JobValidationError(f"num_shuttles must be None or in [1, {MAX_SHUTTLES}], got {self.num_shuttles!r}")
         if self.profile not in PROFILES:
             raise JobValidationError(f"profile must be one of {tuple(PROFILES)}, got {self.profile!r}")
 
@@ -131,6 +140,21 @@ class EpisodeEvent:
 
 
 @dataclass
+class ShuttleResult:
+    """Outcome of one shuttle of a multi-shuttle episode."""
+    shuttle: int  # 0 = starts at the single-shuttle spawn point (last of the convoy)
+    outcome: str
+    outcome_legacy: str
+    final_flags: Dict[str, bool]
+    steps: int  # step at which this shuttle's episode ended
+    route_completion: float
+    distance_m: float
+    max_speed_kmh: float
+    mean_speed_kmh: float
+    crash_with: Optional[str] = None  # collisions with a vehicle: "shuttle" or "traffic" (nearest at impact)
+
+
+@dataclass
 class EpisodeResult:
     job: Dict[str, Any]
     outcome: str  # success | collision | out_of_road | timeout | other | error
@@ -151,6 +175,8 @@ class EpisodeResult:
     telemetry: List[TelemetrySample] = field(default_factory=list)
     worker: Dict[str, Any] = field(default_factory=dict)
     error: Optional[str] = None
+    # Multi-shuttle episodes only: one entry per shuttle. The fields above then describe shuttle 0.
+    shuttles: List[ShuttleResult] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

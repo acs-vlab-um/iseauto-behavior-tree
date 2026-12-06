@@ -9,6 +9,7 @@
 -- * runs   : one row per execution attempt of a job (a crashed worker may retry).
 -- * events : collisions / out-of-road moments inside a run.
 -- * telemetry : sampled ego state time series of a run.
+-- * shuttle_runs : per-shuttle outcome of a multi-shuttle run (jobs.num_shuttles not NULL).
 -- Job parameters are stored as typed columns (for SQL analysis) and as the full
 -- JobSpec in `spec` (so the exact input can always be re-run).
 
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     policy           TEXT NOT NULL,
     policy_seed      BIGINT NOT NULL,          -- effective seed (defaults to `seed`)
     profile          TEXT NOT NULL,
+    num_shuttles     SMALLINT,                 -- NULL = single-shuttle environment (see fleet.py)
     status           TEXT NOT NULL DEFAULT 'queued'
                      CHECK (status IN ('queued', 'running', 'done', 'failed', 'cancelled')),
     attempts         SMALLINT NOT NULL DEFAULT 0,
@@ -101,6 +103,22 @@ CREATE TABLE IF NOT EXISTS telemetry (
     PRIMARY KEY (run_id, step)
 );
 
+-- One row per shuttle of a multi-shuttle run (the run row itself describes shuttle 0).
+CREATE TABLE IF NOT EXISTS shuttle_runs (
+    run_id            BIGINT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    shuttle           SMALLINT NOT NULL,       -- 0 = last of the convoy, at the single-shuttle spawn point
+    outcome           TEXT NOT NULL,
+    outcome_legacy    TEXT NOT NULL,
+    final_flags       JSONB NOT NULL,
+    steps             INTEGER NOT NULL,
+    route_completion  REAL NOT NULL,
+    distance_m        REAL NOT NULL,
+    max_speed_kmh     REAL NOT NULL,
+    mean_speed_kmh    REAL NOT NULL,
+    crash_with        TEXT CHECK (crash_with IN ('shuttle', 'traffic')),
+    PRIMARY KEY (run_id, shuttle)
+);
+
 -- Latest successful-or-not attempt of every job, with its parameters: the table to analyse.
 CREATE OR REPLACE VIEW v_results AS
 SELECT DISTINCT ON (j.id)
@@ -108,7 +126,8 @@ SELECT DISTINCT ON (j.id)
        j.passengers, j.horizon, j.policy, j.policy_seed, j.profile,
        r.id AS run_id, r.outcome, r.outcome_legacy, r.steps, r.sim_time_s, r.wall_time_s,
        r.route_completion, r.distance_m, r.ego_mass_kg, r.max_speed_kmh, r.mean_speed_kmh,
-       r.max_decel_mps2, r.min_dist_m, r.traffic_vehicles, r.worker_host, r.created_at
+       r.max_decel_mps2, r.min_dist_m, r.traffic_vehicles, r.worker_host, r.created_at,
+       j.num_shuttles
 FROM jobs j
 JOIN runs r ON r.job_id = j.id
 ORDER BY j.id, r.created_at DESC, r.id DESC;
@@ -125,3 +144,12 @@ SELECT campaign_id,
        round(avg(wall_time_s)::numeric, 2)                                 AS mean_wall_s
 FROM v_results
 GROUP BY campaign_id;
+
+-- Every shuttle of the latest run of every multi-shuttle job.
+CREATE OR REPLACE VIEW v_shuttle_results AS
+SELECT v.campaign_id, v.job_id, v.seed, v.map, v.traffic_density, v.accident_prob, v.passengers,
+       v.policy, v.profile, v.num_shuttles, v.run_id,
+       s.shuttle, s.outcome, s.outcome_legacy, s.steps, s.route_completion, s.distance_m,
+       s.max_speed_kmh, s.mean_speed_kmh, s.crash_with
+FROM v_results v
+JOIN shuttle_runs s ON s.run_id = v.run_id;

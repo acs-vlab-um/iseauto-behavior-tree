@@ -1,0 +1,319 @@
+{
+  "id": "stress-random-scenarios",
+  "name": "Random scenarios from the LLM parameter space",
+  "description": "50 scenarios drawn uniformly (rng seed 2026) from the space allowed to the LLM in the Terrenzi thesis (map: 4 blocks of SCXTOR; traffic 0.15-0.25; accident prob 0-0.2; passengers 0-6), seeds 0-49, horizon 2500, profile reference. Baseline for the LLM scenarios.",
+  "generator": {
+    "type": "list",
+    "fixed": {
+      "horizon": 2500,
+      "policy": "expert",
+      "profile": "reference"
+    },
+    "repeat_seeds": {
+      "start": 0,
+      "count": 50
+    },
+    "jobs": [
+      {
+        "map": "SXOO",
+        "traffic_density": 0.21,
+        "accident_prob": 0.19,
+        "passengers": 1
+      },
+      {
+        "map": "OOOT",
+        "traffic_density": 0.23,
+        "accident_prob": 0.11,
+        "passengers": 5
+      },
+      {
+        "map": "TOTC",
+        "traffic_density": 0.15,
+        "accident_prob": 0.02,
+        "passengers": 2
+      },
+      {
+        "map": "STSR",
+        "traffic_density": 0.2,
+        "accident_prob": 0.06,
+        "passengers": 3
+      },
+      {
+        "map": "XXXT",
+        "traffic_density": 0.25,
+        "accident_prob": 0.1,
+        "passengers": 0
+      },
+      {
+        "map": "RXSO",
+        "traffic_density": 0.2,
+        "accident_prob": 0.06,
+        "passengers": 1
+      },
+      {
+        "map": "RRRO",
+        "traffic_density": 0.18,
+        "accident_prob": 0.17,
+        "passengers": 2
+      },
+      {
+        "map": "XTTS",
+        "traffic_density": 0.19,
+        "accident_prob": 0.12,
+        "passengers": 3
+      },
+      {
+        "map": "STOO",
+        "traffic_density": 0.24,
+        "accident_prob": 0.08,
+        "passengers": 4
+      },
+      {
+        "map": "XTOT",
+        "traffic_density": 0.2,
+        "accident_prob": 0.16,
+        "passengers": 4
+      },
+      {
+        "map": "CCSR",
+        "traffic_density": 0.2,
+        "accident_prob": 0.13,
+        "passengers": 5
+      },
+      {
+        "map": "OTTC",
+        "traffic_density": 0.2,
+        "accident_prob": 0.05,
+        "passengers": 0
+      },
+      {
+        "map": "RRTR",
+        "traffic_density": 0.2,
+        "accident_prob": 0.19,
+        "passengers": 4
+      },
+      {
+        "map": "XOTR",
+        "traffic_density": 0.25,
+        "accident_prob": 0.11,
+        "passengers": 5
+      },
+      {
+        "map": "ORTT",
+        "traffic_density": 0.19,
+        "accident_prob": 0.06,
+        "passengers": 2
+      },
+      {
+        "map": "SSCR",
+        "traffic_density": 0.24,
+        "accident_prob": 0.19,
+        "passengers": 6
+      },
+      {
+        "map": "OTXC",
+        "traffic_density": 0.18,
+        "accident_prob": 0.1,
+        "passengers": 4
+      },
+      {
+        "map": "TTOR",
+        "traffic_density": 0.24,
+        "accident_prob": 0.17,
+        "passengers": 2
+      },
+      {
+        "map": "TSTR",
+        "traffic_density": 0.22,
+        "accident_prob": 0.19,
+        "passengers": 2
+      },
+      {
+        "map": "TCTR",
+        "traffic_density": 0.2,
+        "accident_prob": 0.01,
+        "passengers": 2
+      },
+      {
+        "map": "TXSC",
+        "traffic_density": 0.22,
+        "accident_prob": 0.08,
+        "passengers": 3
+      },
+      {
+        "map": "SSST",
+        "traffic_density": 0.21,
+        "accident_prob": 0.19,
+        "passengers": 0
+      },
+      {
+        "map": "OCCS",
+        "traffic_density": 0.21,
+        "accident_prob": 0.15,
+        "passengers": 2
+      },
+      {
+        "map": "RRXC",
+        "traffic_density": 0.15,
+        "accident_prob": 0.13,
+        "passengers": 4
+      },
+      {
+        "map": "TRRC",
+        "traffic_density": 0.2,
+        "accident_prob": 0.09,
+        "passengers": 1
+      },
+      {
+        "map": "OROX",
+        "traffic_density": 0.16,
+        "accident_prob": 0.13,
+        "passengers": 1
+      },
+      {
+        "map": "OXOT",
+        "traffic_density": 0.19,
+        "accident_prob": 0.03,
+        "passengers": 6
+      },
+      {
+        "map": "CTSS",
+        "traffic_density": 0.19,
+        "accident_prob": 0.01,
+        "passengers": 6
+      },
+      {
+        "map": "XRXS",
+        "traffic_density": 0.15,
+        "accident_prob": 0.1,
+        "passengers": 5
+      },
+      {
+        "map": "XTXS",
+        "traffic_density": 0.2,
+        "accident_prob": 0.09,
+        "passengers": 4
+      },
+      {
+        "map": "CCOO",
+        "traffic_density": 0.17,
+        "accident_prob": 0.12,
+        "passengers": 3
+      },
+      {
+        "map": "OCRR",
+        "traffic_density": 0.16,
+        "accident_prob": 0.08,
+        "passengers": 1
+      },
+      {
+        "map": "RCSR",
+        "traffic_density": 0.2,
+        "accident_prob": 0.17,
+        "passengers": 3
+      },
+      {
+        "map": "RCTR",
+        "traffic_density": 0.22,
+        "accident_prob": 0.0,
+        "passengers": 5
+      },
+      {
+        "map": "OCOC",
+        "traffic_density": 0.17,
+        "accident_prob": 0.17,
+        "passengers": 3
+      },
+      {
+        "map": "XTOT",
+        "traffic_density": 0.24,
+        "accident_prob": 0.08,
+        "passengers": 1
+      },
+      {
+        "map": "XCXT",
+        "traffic_density": 0.2,
+        "accident_prob": 0.16,
+        "passengers": 3
+      },
+      {
+        "map": "XTCX",
+        "traffic_density": 0.2,
+        "accident_prob": 0.09,
+        "passengers": 4
+      },
+      {
+        "map": "OXSC",
+        "traffic_density": 0.17,
+        "accident_prob": 0.19,
+        "passengers": 3
+      },
+      {
+        "map": "RXTO",
+        "traffic_density": 0.23,
+        "accident_prob": 0.17,
+        "passengers": 5
+      },
+      {
+        "map": "CSXC",
+        "traffic_density": 0.19,
+        "accident_prob": 0.14,
+        "passengers": 6
+      },
+      {
+        "map": "OCSO",
+        "traffic_density": 0.22,
+        "accident_prob": 0.11,
+        "passengers": 4
+      },
+      {
+        "map": "RCOX",
+        "traffic_density": 0.21,
+        "accident_prob": 0.13,
+        "passengers": 1
+      },
+      {
+        "map": "SXST",
+        "traffic_density": 0.17,
+        "accident_prob": 0.14,
+        "passengers": 6
+      },
+      {
+        "map": "XRCR",
+        "traffic_density": 0.21,
+        "accident_prob": 0.1,
+        "passengers": 2
+      },
+      {
+        "map": "OSXX",
+        "traffic_density": 0.17,
+        "accident_prob": 0.05,
+        "passengers": 0
+      },
+      {
+        "map": "TXTS",
+        "traffic_density": 0.16,
+        "accident_prob": 0.05,
+        "passengers": 2
+      },
+      {
+        "map": "SSRO",
+        "traffic_density": 0.21,
+        "accident_prob": 0.19,
+        "passengers": 2
+      },
+      {
+        "map": "XTOR",
+        "traffic_density": 0.22,
+        "accident_prob": 0.12,
+        "passengers": 3
+      },
+      {
+        "map": "XOCO",
+        "traffic_density": 0.2,
+        "accident_prob": 0.2,
+        "passengers": 0
+      }
+    ]
+  }
+}

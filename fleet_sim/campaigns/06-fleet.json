@@ -1,0 +1,11 @@
+{
+  "id": "stress-fleet",
+  "name": "Several shuttles in the same scene",
+  "description": "First 100 baseline scenarios (seeds 10-109, 5 blocks, traffic 0.14) with 1, 3 and 5 iseAuto shuttles sharing the scene (MetaDrive multi-agent environment, convoy start, expert policy). Feasibility study: how the other shuttles change each shuttle's outcome.",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 10, "count": 100},
+    "params": {"num_shuttles": [1, 3, 5]},
+    "fixed": {"map": 5, "traffic_density": 0.14, "horizon": 2000}
+  }
+}

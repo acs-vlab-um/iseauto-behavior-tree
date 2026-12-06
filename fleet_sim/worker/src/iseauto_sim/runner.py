@@ -23,7 +23,7 @@ from iseauto_sim.vehicle import ISEAUTO_MODEL, IseAutoVehicle, mass_for_passenge
 
 register()  # make vehicle_model="iseauto" available to MetaDrive
 
-WORKER_VERSION = "0.2.0"  # 0.2.0: passenger mass reaches the physics
+WORKER_VERSION = "0.3.0"  # 0.2.0: passenger mass reaches the physics; 0.3.0: multi-shuttle jobs
 
 
 def _worker_info() -> dict:
@@ -45,6 +45,9 @@ class EpisodeRunner:
 
     # ------------------------------------------------------------------ env
     def _build_env(self, spec: JobSpec):
+        if spec.num_shuttles is not None:
+            from iseauto_sim import fleet
+            return fleet.build_env(spec)
         from metadrive.envs.metadrive_env import MetaDriveEnv
         from iseauto_sim.policy import POLICY_CLASSES
 
@@ -91,6 +94,9 @@ class EpisodeRunner:
             )
 
     def _run(self, spec: JobSpec, t_wall: float) -> EpisodeResult:
+        if spec.num_shuttles is not None:
+            from iseauto_sim import fleet
+            return fleet.run(self, spec, t_wall)
         env = self._fresh_env(spec)
         env.reset(seed=spec.seed)
         # The expert's action noise uses numpy's global RNG: seed it so the episode is reproducible.

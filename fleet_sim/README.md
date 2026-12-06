@@ -36,6 +36,8 @@ POST /campaigns ──> orchestrator (FastAPI) ──> PostgreSQL: campaigns, jo
 | `worker/src/iseauto_sim/runner.py` | Runs a job in a fresh MetaDrive environment |
 | `worker/src/iseauto_sim/outcome.py` | Outcome classification (`outcome` and the reference theses' `outcome_legacy`) |
 | `worker/src/iseauto_sim/policy.py` | Driving policies: expert (seeded stochastic, deterministic) and rule-based IDM |
+| `worker/src/iseauto_sim/fleet.py` | Several shuttles in the same scene (`num_shuttles`), MetaDrive multi-agent environment |
+| `db/migrations/` | Schema changes for databases created before them |
 | `worker/src/iseauto_sim/cli.py`, `load.py` | Run jobs without the queue; import result JSONL files |
 | `worker/assets/iseauto/` | glTF model of the shuttle |
 | `campaigns/` | Stress-test campaign definitions and `submit.py` |
@@ -45,6 +47,8 @@ POST /campaigns ──> orchestrator (FastAPI) ──> PostgreSQL: campaigns, jo
 ## Stress-test campaigns
 
 Submit with `python campaigns/submit.py campaigns/0*.json` (stdlib only; campaigns are queued in that order).
+`07-llm-terrenzi.json` and `08-random-scenarios.json` are written by `campaigns/make_llm_campaigns.py`
+(fixed random draw).
 
 | Campaign | Jobs | Design | Question |
 |---|---|---|---|
@@ -53,6 +57,9 @@ Submit with `python campaigns/submit.py campaigns/0*.json` (stdlib only; campaig
 | `stress-road-elements` | 300 | `SSSS`, `CCCC`, `XXXX`, `TTTT`, `OOOO`, `RRRR`, same 50 seeds | Which road element causes failures |
 | `stress-random-v2` | 600 | parameters drawn uniformly over the operating envelope | Regression model of failure probability |
 | `stress-policies` | 400 | baseline seeds 10–209 with `expert_deterministic` and `idm` | Effect of the driving policy |
+| `stress-llm-terrenzi` | 400 | the 4 Gemini scenarios of the Terrenzi thesis, seeds 0–49, horizon 2500, profiles `reference` and `strict` | Are the reported LLM results reproduced? |
+| `stress-random-scenarios` | 2500 | 50 scenarios drawn from the parameter space allowed to the LLM, same seeds | Are LLM scenarios more critical than random ones? |
+| `stress-fleet` | 300 | baseline seeds 10–109 with 1, 3 and 5 shuttles in the same scene | Feasibility of a fleet in one scene; effect of the other shuttles |
 
 `stress-factorial` and `stress-random` (without `-v2`) were run with worker 0.1.0, where the passenger mass
 did not reach the physics (see `vehicle.py`); their passenger effect is not valid and they are kept only for
@@ -104,8 +111,9 @@ docker compose run --rm --entrypoint python cli -m pytest -q tests
 docker compose exec orchestrator python -m pytest -q tests
 ```
 
-The schema is only applied when the `pgdata` volume is created; after schema changes run
-`docker compose down -v` (this deletes stored results; keep `--out` files to reload them).
+The schema is only applied when the `pgdata` volume is created. Existing databases are updated with the
+scripts in `db/migrations/` (keeps the results), e.g.
+`docker compose exec -T db psql -U iseauto -d iseauto < db/migrations/002_multi_shuttle.sql`.
 
 A job is a JSON object, e.g. `{"seed": 3, "map": "OXCS", "traffic_density": 0.2, "passengers": 4}`.
 See `JobSpec` for all fields and their validation.
@@ -122,6 +130,20 @@ docker compose exec -T db pg_restore -U iseauto -d iseauto --clean --if-exists /
 ```
 
 In Git Bash prefix the `exec` commands with `MSYS_NO_PATHCONV=1`.
+
+## Several shuttles in the same scene
+
+`"num_shuttles": n` (1–6) runs n shuttles in one scene with MetaDrive's multi-agent environment and the same
+procedural map, traffic and accidents (`fleet.py`). The shuttles start as a convoy on lane 0 of the first road,
+10 m apart; shuttle 0 starts at the single-shuttle spawn point. Each shuttle's outcome goes to `shuttle_runs`
+(view `v_shuttle_results`), including whether a collision was with another shuttle or with traffic; the run
+row, events and telemetry describe shuttle 0. Without `num_shuttles` the single-shuttle environment is used.
+With one shuttle the multi-agent environment does not reproduce the single-shuttle one step for step, so a
+fleet campaign's control condition is `num_shuttles=1`.
+
+MetaDrive sorts the vehicles the expert observes by distance, starting from a `set`: on exact distance ties
+(common in a convoy) their order follows memory addresses and differs between processes. During fleet episodes
+ties are broken by position, which makes them reproducible; single-shuttle episodes are not affected.
 
 ## Reproducibility
 

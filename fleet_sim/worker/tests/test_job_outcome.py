@@ -32,6 +32,9 @@ class TestJobSpec:
         {"seed": 0, "policy": "human"},
         {"seed": 0, "policy_seed": -1},
         {"seed": 0, "profile": "lenient"},
+        {"seed": 0, "num_shuttles": 0},
+        {"seed": 0, "num_shuttles": 7},
+        {"seed": 0, "num_shuttles": True},
         {},
     ])
     def test_rejects_invalid(self, bad):

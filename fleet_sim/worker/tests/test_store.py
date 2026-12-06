@@ -123,3 +123,24 @@ def test_loader_rejects_missing_fields_and_fills_them(tmp_path):
         finally:
             c.execute("DELETE FROM campaigns WHERE id = %s", (campaign,))
             c.commit()
+
+
+def test_multi_shuttle_result_writes_shuttle_runs(conn):
+    r = _result(num_shuttles=2)
+    r["shuttles"] = [
+        {"shuttle": i, "outcome": o, "outcome_legacy": o, "final_flags": {"crash_vehicle": o == "collision"},
+         "steps": 100 + i, "route_completion": 0.5, "distance_m": 70.0, "max_speed_kmh": 30.0,
+         "mean_speed_kmh": 20.0, "crash_with": w}
+        for i, (o, w) in enumerate([("collision", "shuttle"), ("success", None)])]
+    run_id = store.insert_result(conn, r)
+    assert conn.execute("SELECT num_shuttles FROM jobs WHERE id = %s", (r["job"]["job_id"],)).fetchone() == (2,)
+    rows = conn.execute("SELECT shuttle, outcome, crash_with FROM v_shuttle_results WHERE run_id = %s "
+                        "ORDER BY shuttle", (run_id,)).fetchall()
+    assert rows == [(0, "collision", "shuttle"), (1, "success", None)]
+
+
+def test_single_shuttle_job_has_no_num_shuttles(conn):
+    r = _result()
+    run_id = store.insert_result(conn, r)
+    assert conn.execute("SELECT num_shuttles FROM v_results WHERE run_id = %s", (run_id,)).fetchone() == (None,)
+    assert conn.execute("SELECT count(*) FROM shuttle_runs WHERE run_id = %s", (run_id,)).fetchone()[0] == 0

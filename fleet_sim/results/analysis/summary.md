@@ -139,3 +139,113 @@ Scelti automaticamente come gli episodi più vicini alla mediana sulle metriche 
 - collisione: campagna `stress-baseline`, seed 869, run 2421.
 - uscita di strada: campagna `stress-factorial-v2`, seed 27, run 4764.
 
+## 8. Più shuttle nella stessa scena
+
+100 scenari della baseline (seed 10-109) con 1, 3, 5 shuttle in colonna (ambiente multi-agente di MetaDrive; la condizione con 1 shuttle usa lo stesso ambiente).
+
+### Esito di tutti gli shuttle
+
+Gli shuttle dello stesso episodio non sono indipendenti: gli intervalli sono indicativi.
+
+| flotta | n | successo | collisione | uscita di strada | timeout |
+|---|---|---|---|---|---|
+| 1 shuttle | 100 | 44.0% [34.7, 53.8] | 45.0% [35.6, 54.8] | 10.0% [5.5, 17.4] | 1.0% [0.2, 5.4] |
+| 3 shuttle | 300 | 51.3% [45.7, 56.9] | 36.7% [31.4, 42.3] | 11.0% [7.9, 15.0] | 1.0% [0.3, 2.9] |
+| 5 shuttle | 500 | 50.0% [45.6, 54.4] | 37.2% [33.1, 41.5] | 12.6% [10.0, 15.8] | 0.2% [0.0, 1.1] |
+
+### Collisioni con un veicolo: con chi
+
+Veicolo più vicino nel passo precedente l'urto.
+
+| flotta | collisioni con veicoli | con un altro shuttle | con il traffico |
+|---|---|---|---|
+| 1 shuttle | 45 | 0 | 45 |
+| 3 shuttle | 110 | 18 | 92 |
+| 5 shuttle | 186 | 72 | 114 |
+
+### Episodi in cui tutti gli shuttle arrivano
+
+| flotta | episodi | tutti arrivati |
+|---|---|---|
+| 1 shuttle | 100 | 44.0% [34.7, 53.8] |
+| 3 shuttle | 100 | 27.0% [19.3, 36.4] |
+| 5 shuttle | 100 | 19.0% [12.5, 27.8] |
+
+### Successo per posizione nella colonna
+
+Shuttle 0 è l'ultimo della colonna; quello con l'indice più alto è in testa.
+
+| flotta | shuttle | successo | collisione | urti con un altro shuttle |
+|---|---|---|---|---|
+| 1 shuttle | 0 | 44.0% [34.7, 53.8] | 45% | 0 |
+| 3 shuttle | 0 | 62.0% [52.2, 70.9] | 20% | 3 |
+| 3 shuttle | 1 | 48.0% [38.5, 57.7] | 42% | 8 |
+| 3 shuttle | 2 (testa) | 44.0% [34.7, 53.8] | 48% | 7 |
+| 5 shuttle | 0 | 66.0% [56.3, 74.5] | 17% | 2 |
+| 5 shuttle | 1 | 55.0% [45.2, 64.4] | 32% | 14 |
+| 5 shuttle | 2 | 47.0% [37.5, 56.7] | 43% | 19 |
+| 5 shuttle | 3 | 41.0% [31.9, 50.8] | 48% | 21 |
+| 5 shuttle | 4 (testa) | 41.0% [31.9, 50.8] | 46% | 16 |
+
+### Shuttle 0 (stessa partenza in ogni condizione): confronto appaiato
+
+| confronto (McNemar) | coppie | successo solo con A | successo solo con B | p |
+|---|---|---|---|---|
+| 1 vs 3 shuttle | 100 | 10 | 28 | 0.0051 |
+| 1 vs 5 shuttle | 100 | 10 | 32 | 0.000941 |
+
+## 9. Scenari generati da LLM e campionamento casuale
+
+I 4 scenari generati da Gemini nella tesi di Terrenzi e 50 scenari estratti a caso nello stesso spazio di parametri concesso all'LLM (mappa di 4 blocchi qualsiasi, traffico 0,15-0,25, ostacoli 0-0,2, passeggeri 0-6). Ogni scenario gira sugli stessi 50 seed, orizzonte 2500.
+
+### Replica degli scenari LLM
+
+`strict` corrisponde all'ambiente dello script di Terrenzi (valori predefiniti di MetaDriveEnv); `legacy` è la sua classificazione (il contatto con il marciapiede conta come collisione).
+
+| scenario | Terrenzi SR / CR / ORR / TR | reference: SR / CR / ORR / TR | strict: SR / CR / ORR / TR | strict, legacy: SR / CR |
+|---|---|---|---|---|
+| OXCS | 12 / 82 / 6 / 0 | 26 / 74 / 0 / 0 | 24 / 72 / 4 / 0 | 24 / 72 |
+| OXCT | 14 / 78 / 8 / 0 | 26 / 74 / 0 / 0 | 26 / 70 / 4 / 0 | 26 / 70 |
+| CCSS | 24 / 64 / 6 / 6 | 28 / 68 / 0 / 4 | 20 / 64 / 10 / 6 | 20 / 64 |
+| TTRR | 50 / 46 / 2 / 2 | 34 / 34 / 32 / 0 | 24 / 42 / 32 / 2 | 24 / 42 |
+
+### Gli scenari LLM nella distribuzione degli scenari casuali
+
+Successo per scenario (50 episodi ciascuno). Scenari casuali: mediana 32%, quartili 22-50%, minimo 6%; critici (successo < 50%): 36 su 50.
+
+| scenario LLM | successo | scenari casuali con successo minore o uguale |
+|---|---|---|
+| OXCS | 26.0% [15.9, 39.6] | 17 su 50 |
+| OXCT | 26.0% [15.9, 39.6] | 17 su 50 |
+| CCSS | 28.0% [17.5, 41.7] | 20 su 50 |
+| TTRR | 34.0% [22.4, 47.8] | 31 su 50 |
+
+Successo medio dei 4 scenari LLM: 28.5%; dei 50 scenari casuali: 36.2%. Probabilità che 4 scenari casuali (estratti dai 50) abbiano un successo medio non superiore: p = 0.224. Scenari critici: 4 su 4 per l'LLM; P(almeno 4 su 4 a caso) = 0.255.
+
+| campione | episodi | fallimenti |
+|---|---|---|
+| scenari LLM | 200 | 71.5% [64.9, 77.3] |
+| scenari casuali | 2500 | 63.8% [61.9, 65.7] |
+
+### Quanto contano i parametri
+
+Regressione logistica del fallimento sugli scenari casuali (errori standard raggruppati per scenario; pseudo-R2 di McFadden = 0.076). I blocchi sono contati rispetto al rettilineo.
+
+| termine | odds ratio | IC 95% | p |
+|---|---|---|---|
+| traffico (+0,1) | 4.53 | [2.31, 8.90] | 1.16e-05 |
+| prob. incidente (+0,1) | 1.03 | [0.74, 1.44] | 0.863 |
+| passeggero in più | 1.01 | [0.93, 1.09] | 0.828 |
+| curva (vs rettilineo) | 1.51 | [1.11, 2.03] | 0.00766 |
+| incrocio a X | 1.38 | [1.02, 1.86] | 0.0372 |
+| incrocio a T | 1.12 | [0.80, 1.56] | 0.502 |
+| rotonda | 1.80 | [1.40, 2.31] | 3.85e-06 |
+| rampa | 2.24 | [1.64, 3.04] | 2.89e-07 |
+
+| scenario LLM | successo osservato | successo previsto dal modello |
+|---|---|---|
+| OXCT | 26% | 21% |
+| CCSS | 28% | 40% |
+| OXCS | 26% | 22% |
+| TTRR | 34% | 17% |
+

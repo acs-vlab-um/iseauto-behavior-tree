@@ -43,12 +43,12 @@ def upsert_job(conn: psycopg.Connection, spec: Dict[str, Any], status: str = "qu
     policy_seed = spec["seed"] if spec.get("policy_seed") is None else spec["policy_seed"]
     conn.execute(
         """INSERT INTO jobs (id, campaign_id, spec, seed, map, traffic_density, accident_prob,
-                             passengers, horizon, policy, policy_seed, profile, status)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                             passengers, horizon, policy, policy_seed, profile, num_shuttles, status)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (id) DO NOTHING""",
         (spec["job_id"], spec.get("campaign_id"), Jsonb(spec), spec["seed"], str(spec["map"]),
          spec["traffic_density"], spec["accident_prob"], spec["passengers"], spec["horizon"],
-         spec["policy"], policy_seed, spec["profile"], status),
+         spec["policy"], policy_seed, spec["profile"], spec.get("num_shuttles"), status),
     )
 
 
@@ -75,12 +75,12 @@ def enqueue(conn: psycopg.Connection, specs: Iterable[Dict[str, Any]], max_attem
         policy_seed = spec["seed"] if spec.get("policy_seed") is None else spec["policy_seed"]
         rows.append((spec["job_id"], spec.get("campaign_id"), Jsonb(spec), spec["seed"], str(spec["map"]),
                      spec["traffic_density"], spec["accident_prob"], spec["passengers"], spec["horizon"],
-                     spec["policy"], policy_seed, spec["profile"], max_attempts))
+                     spec["policy"], policy_seed, spec["profile"], spec.get("num_shuttles"), max_attempts))
     with conn.cursor() as cur:
         cur.executemany(
             """INSERT INTO jobs (id, campaign_id, spec, seed, map, traffic_density, accident_prob, passengers,
-                                 horizon, policy, policy_seed, profile, max_attempts)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                 horizon, policy, policy_seed, profile, num_shuttles, max_attempts)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (id) DO NOTHING""",
             rows,
         )
@@ -161,6 +161,19 @@ def _insert_run(conn: psycopg.Connection, result: Dict[str, Any], worker_id: Opt
                 [(run_id, e["step"], e["t"], e["kind"], e["x"], e["y"], e["speed_kmh"]) for e in events],
             )
     _copy_telemetry(conn, run_id, result.get("telemetry") or [])
+
+    shuttles = result.get("shuttles") or []
+    if shuttles:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO shuttle_runs (run_id, shuttle, outcome, outcome_legacy, final_flags, steps,
+                                             route_completion, distance_m, max_speed_kmh, mean_speed_kmh,
+                                             crash_with)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                [(run_id, s["shuttle"], s["outcome"], s["outcome_legacy"], Jsonb(s["final_flags"]), s["steps"],
+                  s["route_completion"], s["distance_m"], s["max_speed_kmh"], s["mean_speed_kmh"],
+                  s.get("crash_with")) for s in shuttles],
+            )
     return run_id
 
 
