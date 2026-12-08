@@ -26,7 +26,7 @@ POST /campaigns ──> orchestrator (FastAPI) ──> PostgreSQL: campaigns, jo
 | Path | Content |
 |---|---|
 | `db/schema.sql` | Tables and analysis views (`v_results`, `v_campaign_summary`) |
-| `orchestrator/` | FastAPI service (`orchestrator/api.py`), image built from the repository root |
+| `orchestrator/` | FastAPI service (`orchestrator/api.py`) and the web dashboard (`orchestrator/static/index.html`); image built from the repository root |
 | `worker/` | Docker image of a simulation worker (headless MetaDrive 0.4.3 + iseAuto) |
 | `worker/src/iseauto_sim/vehicle.py` | `IseAutoVehicle`, registered as `vehicle_model="iseauto"` without patching MetaDrive |
 | `worker/src/iseauto_sim/job.py` | `JobSpec` (one episode) and `EpisodeResult`; no MetaDrive import |
@@ -60,6 +60,7 @@ Submit with `python campaigns/submit.py campaigns/0*.json` (stdlib only; campaig
 | `stress-llm-terrenzi` | 400 | the 4 Gemini scenarios of the Terrenzi thesis, seeds 0–49, horizon 2500, profiles `reference` and `strict` | Are the reported LLM results reproduced? |
 | `stress-random-scenarios` | 2500 | 50 scenarios drawn from the parameter space allowed to the LLM, same seeds | Are LLM scenarios more critical than random ones? |
 | `stress-fleet` | 300 | baseline seeds 10–109 with 1, 3 and 5 shuttles in the same scene | Feasibility of a fleet in one scene; effect of the other shuttles |
+| `stress-fleet-spread` | 200 | same seeds, 3 and 5 shuttles, `fleet_layout: "spread"` | Convoy vs different starts and destinations (paired with `stress-fleet`) |
 
 `stress-factorial` and `stress-random` (without `-v2`) were run with worker 0.1.0, where the passenger mass
 did not reach the physics (see `vehicle.py`); their passenger effect is not valid and they are kept only for
@@ -96,6 +97,26 @@ docker compose up -d --scale worker=8                  # scale while running
 
 API docs: http://localhost:8000/docs. Generator formats are documented in `generators.py`.
 
+## Dashboard
+
+http://localhost:8000/ serves a web dashboard (a single self-contained page, no external resources, so it
+also works offline):
+
+* **Workers**: connected workers, the job each is running and its throughput. The **active-worker limit**
+  (`PUT /workers/pool`) sets how many of the running workers take jobs: workers above the limit finish the
+  current episode and pause, so the degree of parallelism can be changed live without access to Docker.
+  A worker may work only while it holds one of the slots `0..limit-1`, a PostgreSQL advisory lock that is
+  released when the worker gives it back or its connection closes. Start the containers first
+  (`docker compose up -d --scale worker=12`), then choose how many are active.
+* **Episodes per minute** over the last 30 minutes, all campaigns (`GET /throughput`).
+* **Campaigns**: progress, throughput, estimated end and success rate; per campaign the outcome
+  distribution, the latest episodes, cancel and retry.
+* **New campaign**: a grid form (seeds, map, traffic, accidents, passengers, policy, profile, shuttles,
+  horizon) or any generator as JSON, also starting from the definitions in `campaigns/` (`GET /templates`).
+  *Verify* counts the episodes without queueing them (`POST /campaigns/preview`).
+* **Episode**: trajectory seen from above, speed and distance to the nearest vehicle over time, events,
+  and a replay at 4× (`GET /runs/{id}`).
+
 Without the queue (one-off runs, results to a file and optionally to the database):
 
 ```bash
@@ -112,11 +133,39 @@ docker compose exec orchestrator python -m pytest -q tests
 ```
 
 The schema is only applied when the `pgdata` volume is created. Existing databases are updated with the
-scripts in `db/migrations/` (keeps the results), e.g.
-`docker compose exec -T db psql -U iseauto -d iseauto < db/migrations/002_multi_shuttle.sql`.
+scripts in `db/migrations/` (keeps the results), in order, e.g.
+`docker compose exec -T db psql -U iseauto -d iseauto < db/migrations/004_shuttle_series.sql`.
 
 A job is a JSON object, e.g. `{"seed": 3, "map": "OXCS", "traffic_density": 0.2, "passengers": 4}`.
 See `JobSpec` for all fields and their validation.
+
+## 3D replay
+
+Workers run headless; to watch a stored episode in MetaDrive's 3D window it is simulated again with
+rendering on. Start the replay service once (Windows, from `fleet_sim/`):
+
+```powershell
+docker compose --profile replay up -d replay
+```
+
+then press **Rivedi in 3D** in the dashboard's episode view: the orchestrator sends the run id with a
+PostgreSQL `NOTIFY`, the service (listening, `python -m iseauto_sim.replay --serve`) opens the window.
+No Docker socket is given to the orchestrator. Without the dashboard, one episode at a time:
+
+```powershell
+.
+eplay3d.ps1 81234            # run id
+.
+eplay3d.ps1 81234 --speed 2  # options: .
+eplay3d.ps1 0 --help
+```
+
+The replay runs in the `replay` image (`worker/Dockerfile.replay`: the worker image plus Mesa), so the
+episode is the stored one: the same job run natively on Windows can end differently, because Bullet's
+floating point results differ between operating systems (seen on 2 of 6 episodes checked). The window
+reaches the desktop through WSLg and OpenGL runs on the PC's GPU through WSL's Direct3D 12 bridge
+(`/dev/dxg`, Windows 11 + Docker Desktop on WSL 2). The last 3 s before the first collision or road exit
+are shown at quarter speed, and the replay prints whether its outcome matches the stored one.
 
 ## Backup
 
@@ -137,9 +186,19 @@ In Git Bash prefix the `exec` commands with `MSYS_NO_PATHCONV=1`.
 procedural map, traffic and accidents (`fleet.py`). The shuttles start as a convoy on lane 0 of the first road,
 10 m apart; shuttle 0 starts at the single-shuttle spawn point. Each shuttle's outcome goes to `shuttle_runs`
 (view `v_shuttle_results`), including whether a collision was with another shuttle or with traffic; the run
-row, events and telemetry describe shuttle 0. Without `num_shuttles` the single-shuttle environment is used.
+row describes shuttle 0, events and telemetry are recorded for every shuttle (column `shuttle`, worker 0.6.0;
+runs of earlier workers have them for shuttle 0 only). The dashboard draws every shuttle's trajectory and
+shows the charts and the summary of the shuttle chosen in the episode view. Without `num_shuttles` the single-shuttle environment is used.
 With one shuttle the multi-agent environment does not reproduce the single-shuttle one step for step, so a
 fleet campaign's control condition is `num_shuttles=1`.
+
+`"fleet_layout"` chooses where the shuttles start: `"convoy"` (default, above) or `"spread"`. With `"spread"`
+shuttle 0 starts as in the convoy, towards the map's destination; the others enter from the side roads of the
+map (junction arms, roundabout exits, on-ramps: the roads nothing leads into) and each drives to its own exit,
+so their paths cross at junctions and roundabouts. Entries and exits are read from the seed's map in a
+throwaway headless environment and assigned with a RNG seeded by the job seed, so the job stays reproducible.
+In the dashboard: *Disposizione degli shuttle* (convoy, spread, or both on the same seeds); in the 3D replay of
+a fleet episode the camera can follow any shuttle (`--shuttle k`, or the shuttle menu next to *Rivedi in 3D*).
 
 MetaDrive sorts the vehicles the expert observes by distance, starting from a `set`: on exact distance ties
 (common in a convoy) their order follows memory addresses and differs between processes. During fleet episodes

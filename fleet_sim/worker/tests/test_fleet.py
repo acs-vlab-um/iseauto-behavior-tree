@@ -25,6 +25,12 @@ def test_every_shuttle_gets_a_result(runner):
     for s in r.shuttles:
         assert s.crash_with in (None, "shuttle", "traffic")
         assert (s.crash_with is not None) == bool(s.final_flags["crash_vehicle"])
+    # telemetry and events of every shuttle (worker 0.6.0)
+    for s in r.shuttles:
+        tel = [p for p in r.telemetry if p.shuttle == s.shuttle]
+        assert tel and tel[-1].step == s.steps  # sampled up to the shuttle's own last step
+        if s.outcome == "collision":
+            assert any(e.shuttle == s.shuttle and e.kind.startswith("crash") for e in r.events)
 
 
 def test_fleet_episode_is_reproducible_in_fresh_runners():
@@ -48,3 +54,45 @@ def test_single_shuttle_episode_unchanged_after_fleet_episode(runner):
     after = runner.run(spec)
     assert not after.shuttles
     assert _strip_volatile(before) == _strip_volatile(after)
+
+
+# ----------------------------------------------------------------------------- fleet_layout="spread"
+
+# Road network of a small map: first road ">" -> ">>", a T junction with one side arm "3T1" (both
+# directions) and the map's end "4C0_1_"; "decoration" roads are scenery.
+GRAPH = {
+    ">": {">>": [0, 1]}, ">>": {"3T0_0_": [0]}, "3T0_0_": {"3T1_0_": [0], "4C0_0_": [0]},
+    "3T1_0_": {"3T1_1_": [0, 1]}, "-3T1_1_": {"-3T1_0_": [0, 1]}, "-3T1_0_": {"4C0_0_": [0], "->>": [0]},
+    "4C0_0_": {"4C0_1_": [0]}, "->>": {"->": [0]}, "decoration": {"decoration_": [0]},
+}
+
+
+def test_spread_layout_uses_side_entries_and_own_exits():
+    from iseauto_sim.fleet import spread_layout
+
+    layout = spread_layout(GRAPH, 4, seed=7)
+    assert layout[0] == {"spawn_lane_index": (">", ">>", 0), "spawn_longitude": 5.0}  # as in the convoy
+    assert [c["spawn_lane_index"] for c in layout[1:]] == [("-3T1_1_", "-3T1_0_", 0), ("-3T1_1_", "-3T1_0_", 1),
+                                                           ("-3T1_1_", "-3T1_0_", 0)]  # one entry: lanes, then further
+    assert [c["spawn_longitude"] for c in layout[1:]] == [5.0, 5.0, 15.0]
+    for c in layout[1:]:
+        assert c["destination"] in ("4C0_1_", "->")  # reachable, not back out of the entry, not scenery
+    assert {layout[1]["destination"], layout[2]["destination"]} == {"4C0_1_", "->"}  # different exits first
+    assert spread_layout(GRAPH, 4, seed=7) == layout  # seeded
+
+
+def test_spread_layout_without_side_roads_falls_back_to_convoy_positions():
+    from iseauto_sim.fleet import spread_layout
+
+    graph = {">": {">>": [0]}, ">>": {"1S0_0_": [0]}, "1S0_0_": {"1S0_1_": [0]}}
+    layout = spread_layout(graph, 3, seed=1)
+    assert [c["spawn_longitude"] for c in layout] == [5.0, 15.0, 25.0]
+
+
+def test_spread_episode_is_reproducible(runner):
+    # one MetaDrive engine per process: reuse the module's runner (it closes its environment
+    # before the throwaway one that reads the map)
+    spec = dict(seed=12, map=5, horizon=300, num_shuttles=3, fleet_layout="spread", telemetry_every=0)
+    a, b = runner.run(JobSpec(**spec)), runner.run(JobSpec(**spec))
+    assert a.error is None, a.error
+    assert [(s.outcome, s.steps, s.distance_m) for s in a.shuttles] ==            [(s.outcome, s.steps, s.distance_m) for s in b.shuttles]

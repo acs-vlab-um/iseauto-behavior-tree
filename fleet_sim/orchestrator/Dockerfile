@@ -12,6 +12,7 @@ COPY worker/src/iseauto_sim/__init__.py worker/src/iseauto_sim/job.py worker/src
      worker/src/iseauto_sim/generators.py worker/src/iseauto_sim/store.py /app/iseauto_sim/
 COPY orchestrator/orchestrator /app/orchestrator
 COPY orchestrator/tests /app/tests
+COPY campaigns/*.json /app/campaigns/
 ENV PYTHONPATH=/app
 
 EXPOSE 8000

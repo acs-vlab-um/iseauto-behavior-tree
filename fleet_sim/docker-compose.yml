@@ -60,6 +60,33 @@ services:
         condition: service_healthy
     profiles: ["cli"]
 
+  replay:  # stored episodes in MetaDrive's 3D window (Windows + WSLg), see README "3D replay"
+    build:
+      context: ./worker
+      dockerfile: Dockerfile.replay
+    image: iseauto-replay
+    entrypoint: ["python", "-m", "iseauto_sim.replay"]
+    command: ["--serve"]  # up -d replay: the dashboard's "3D" button; run --rm replay <id>: one episode
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: *db-url
+      DISPLAY: ":0"
+      XDG_RUNTIME_DIR: /mnt/wslg/runtime-dir
+      # OpenGL on the PC's GPU through WSL's Direct3D 12 bridge (software rendering is ~2 fps)
+      GALLIUM_DRIVER: d3d12
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+    devices:
+      - /dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+      - /run/desktop/mnt/host/wslg/.X11-unix:/tmp/.X11-unix
+      - /run/desktop/mnt/host/wslg:/mnt/wslg
+      - ./worker/src/iseauto_sim:/app/iseauto_sim:ro  # current code, without rebuilding the image
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles: ["replay"]
+
   analysis:  # docker compose run --rm analysis   -> results/analysis/
     build: ./analysis
     image: iseauto-analysis

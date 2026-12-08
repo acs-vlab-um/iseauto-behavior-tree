@@ -22,6 +22,10 @@ SCENARIO_POOL = 10_000
 POLICIES = ("expert", "expert_deterministic", "idm")
 
 MAX_SHUTTLES = 6  # convoy on the first road of the map, 10 m apart (see fleet.py)
+# How the shuttles of a fleet job are placed (num_shuttles set): "convoy" = all on the first road,
+# 10 m apart, towards the map's destination; "spread" = shuttle 0 as in the convoy, the others enter
+# from the side roads of junctions, roundabouts and ramps, each towards its own exit (see fleet.py).
+FLEET_LAYOUTS = ("convoy", "spread")
 
 # Environment profiles: which MetaDrive settings decide when an episode fails.
 #  "reference": the settings of metadrive/examples/drive_in_single_agent_env.py, the script in the
@@ -61,6 +65,7 @@ class JobSpec:
     # 1..MAX_SHUTTLES: that many shuttles share the scene, in MetaDrive's multi-agent environment
     # (1 is the control condition of a fleet campaign: same environment, no other shuttle). See fleet.py.
     num_shuttles: Optional[int] = None
+    fleet_layout: str = "convoy"  # see FLEET_LAYOUTS
     job_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     campaign_id: Optional[str] = None
 
@@ -90,6 +95,10 @@ class JobSpec:
         if self.num_shuttles is not None and (isinstance(self.num_shuttles, bool)
                                               or not 1 <= self.num_shuttles <= MAX_SHUTTLES):
             raise JobValidationError(f"num_shuttles must be None or in [1, {MAX_SHUTTLES}], got {self.num_shuttles!r}")
+        if self.fleet_layout not in FLEET_LAYOUTS:
+            raise JobValidationError(f"fleet_layout must be one of {FLEET_LAYOUTS}, got {self.fleet_layout!r}")
+        if self.fleet_layout != "convoy" and self.num_shuttles is None:
+            raise JobValidationError("fleet_layout needs num_shuttles")
         if self.profile not in PROFILES:
             raise JobValidationError(f"profile must be one of {tuple(PROFILES)}, got {self.profile!r}")
 
@@ -127,6 +136,7 @@ class TelemetrySample:
     steering: float  # normalised [-1, 1]
     throttle_brake: float  # normalised [-1, 1], negative = braking
     min_dist_m: Optional[float]  # centre-to-centre distance to the nearest traffic vehicle
+    shuttle: int = 0  # multi-shuttle runs: which shuttle
 
 
 @dataclass
@@ -137,6 +147,7 @@ class EpisodeEvent:
     x: float
     y: float
     speed_kmh: float
+    shuttle: int = 0  # multi-shuttle runs: which shuttle
 
 
 @dataclass

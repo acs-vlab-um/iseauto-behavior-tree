@@ -6,6 +6,10 @@ procedural map, traffic and accidents of the single-shuttle campaigns:
 * The shuttles start as a convoy on lane 0 of the first road, 10 m apart.
   Shuttle 0 starts at the single-shuttle spawn point (last of the convoy);
   shuttle i starts 10*i m ahead of it. All share the destination of the map.
+* ``fleet_layout="spread"``: shuttle 0 starts as above; the others enter from the side
+  roads of the map (junction arms, roundabout exits, on-ramps: the roads nothing leads
+  into), each towards its own exit, so their paths cross. Entries and exits are chosen
+  from the map of the seed with a RNG seeded by the job seed (``spread_layout``).
 * Every shuttle is driven by its own instance of the job's policy. A shuttle
   leaves the scene when its episode ends (no respawn); the episode ends when no
   shuttle is left.
@@ -25,7 +29,10 @@ from __future__ import annotations
 
 import contextlib
 import math
+import random
 import time
+from collections import deque
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -42,16 +49,18 @@ def agent_id(i: int) -> str:
     return f"agent{i}"
 
 
-def build_env(spec: JobSpec):
+def build_env(spec: JobSpec, render: bool = False, agent_configs: Optional[Dict[str, dict]] = None):
     from metadrive.component.pgblock.first_block import FirstPGBlock
     from metadrive.envs.marl_envs.multi_agent_metadrive import MultiAgentMetaDrive
     from iseauto_sim.policy import POLICY_CLASSES
+    from iseauto_sim.runner import render_config
 
-    lane = (FirstPGBlock.NODE_1, FirstPGBlock.NODE_2, 0)
-    agent_configs = {agent_id(i): dict(spawn_lane_index=lane, spawn_longitude=FIRST_SPAWN_M + CONVOY_GAP_M * i)
-                     for i in range(spec.num_shuttles)}
+    if agent_configs is None:
+        lane = (FirstPGBlock.NODE_1, FirstPGBlock.NODE_2, 0)
+        agent_configs = {agent_id(i): dict(spawn_lane_index=lane, spawn_longitude=FIRST_SPAWN_M + CONVOY_GAP_M * i)
+                         for i in range(spec.num_shuttles)}
     return MultiAgentMetaDrive(dict(
-        use_render=False,
+        use_render=render,
         map=spec.map,
         traffic_density=spec.traffic_density,
         accident_prob=spec.accident_prob,
@@ -68,8 +77,67 @@ def build_env(spec: JobSpec):
         out_of_road_done=True,
         vehicle_config=dict(vehicle_model=ISEAUTO_MODEL, mass=mass_for_passengers(spec.passengers)),
         log_level=50,
+        **render_config(render),
         **PROFILES[spec.profile],
     ))
+
+
+def _reachable(graph, start: str) -> set:
+    seen, todo = {start}, deque([start])
+    while todo:
+        for nxt in graph.get(todo.popleft(), {}):
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return seen
+
+
+def spread_layout(graph, num_shuttles: int, seed: int) -> List[dict]:
+    """Start road, lane, position and destination of every shuttle for ``fleet_layout="spread"``.
+
+    ``graph`` is the road network of the map (node -> node -> lanes). Entries are the roads nothing
+    leads into, except the first road of the map (shuttle 0's) and MetaDrive's decoration roads; exits
+    are the dead ends reachable from the entry, except the way back out of the entry itself. Shuttles
+    take the entries in a seeded random order (two on the same entry: next lane, then 10 m further) and
+    a seeded random exit, preferring exits no other shuttle has.
+    """
+    from metadrive.component.pgblock.first_block import FirstPGBlock
+
+    rng = random.Random(f"spread:{seed}")  # string seeds are hashed with SHA-512: same on every platform
+    incoming = {n for out in graph.values() for n in out}
+    entries = sorted(n for n in graph if n not in incoming and n != FirstPGBlock.NODE_1 and "decoration" not in n)
+    rng.shuffle(entries)
+    layout = [dict(spawn_lane_index=(FirstPGBlock.NODE_1, FirstPGBlock.NODE_2, 0), spawn_longitude=FIRST_SPAWN_M)]
+    used: set = set()
+    for i in range(1, num_shuttles):
+        if not entries:  # map without side roads: convoy positions, own exits
+            start, to, lanes, k = FirstPGBlock.NODE_1, FirstPGBlock.NODE_2, 1, i
+            pos = dict(spawn_lane_index=(start, to, 0), spawn_longitude=FIRST_SPAWN_M + CONVOY_GAP_M * i)
+        else:
+            start = entries[(i - 1) % len(entries)]
+            to = sorted(graph[start])[0]
+            lanes, k = len(graph[start][to]), (i - 1) // len(entries)
+            pos = dict(spawn_lane_index=(start, to, k % lanes), spawn_longitude=FIRST_SPAWN_M + CONVOY_GAP_M * (k // lanes))
+        exits = sorted(n for n in _reachable(graph, start)
+                       if not graph.get(n) and "decoration" not in n and n != start.lstrip("-"))
+        if exits:
+            free = [n for n in exits if n not in used] or exits
+            pos["destination"] = rng.choice(free)
+            used.add(pos["destination"])
+        layout.append(pos)
+    return layout
+
+
+def _spread_configs(spec: JobSpec) -> Dict[str, dict]:
+    """Read the seed's map in a throwaway headless environment, then place the shuttles on it."""
+    probe = build_env(spec)
+    try:
+        probe.reset(seed=spec.seed)
+        graph = probe.current_map.road_network.graph
+        layout = spread_layout(graph, spec.num_shuttles, spec.seed)
+    finally:
+        probe.close()
+    return {agent_id(i): cfg for i, cfg in enumerate(layout)}
 
 
 @contextlib.contextmanager
@@ -117,7 +185,9 @@ def run(runner, spec: JobSpec, t_wall: float) -> EpisodeResult:
 
 
 def _run(runner, spec: JobSpec, t_wall: float) -> EpisodeResult:
-    env = runner._fresh_env(spec)
+    runner.close()  # one MetaDrive engine per process: the probe of the spread layout needs it free
+    configs = _spread_configs(spec) if spec.fleet_layout == "spread" else None
+    env = runner._fresh_env(spec, configs)
     env.reset(seed=spec.seed)
     np.random.seed(spec.effective_policy_seed)
     ids = [agent_id(i) for i in range(spec.num_shuttles)]
@@ -131,8 +201,8 @@ def _run(runner, spec: JobSpec, t_wall: float) -> EpisodeResult:
     tracks = {k: _Track(v) for k, v in agents.items()}
     lead = tracks[ids[0]]
     events, telemetry = [], []
-    prev_active: set = set()
-    min_dist = math.inf
+    prev_active = {k: set() for k in ids}  # active events of each shuttle (rising edges are recorded)
+    min_dist = math.inf  # closest approach of shuttle 0 (the run row describes shuttle 0)
     max_traffic = len(traffic)
     steps = 0
 
@@ -146,28 +216,32 @@ def _run(runner, spec: JobSpec, t_wall: float) -> EpisodeResult:
         _, _, term, trunc, info = env.step(actions)
         steps += 1
         t = steps * dt
+        if runner.on_step:
+            runner.on_step(env, steps, t)
         max_traffic = max(max_traffic, len(traffic))
 
         for k in active:
             tracks[k].update(dt)
 
-        if ids[0] in active:  # events, telemetry and closest approach of shuttle 0
-            v0 = lead.vehicle
-            pos, speed = v0.position, v0.speed
-            step_min = min((math.dist(pos, v.position) for v in traffic.values()), default=None)
-            if step_min is not None:
+        for n, k in enumerate(ids):  # events and telemetry of every shuttle still driving
+            if k not in active:
+                continue
+            v = tracks[k].vehicle
+            pos, speed = v.position, v.speed
+            step_min = min((math.dist(pos, o.position) for o in traffic.values()), default=None)
+            if n == 0 and step_min is not None:
                 min_dist = min(min_dist, step_min)
-            now_active = set(oc.active_events(info.get(ids[0], {})))
-            for kind in sorted(now_active - prev_active):
+            now_active = set(oc.active_events(info.get(k, {})))
+            for kind in sorted(now_active - prev_active[k]):
                 events.append(EpisodeEvent(step=steps, t=round(t, 2), kind=kind, x=round(pos[0], 2),
-                                           y=round(pos[1], 2), speed_kmh=round(speed * 3.6, 2)))
-            prev_active = now_active
-            if spec.telemetry_every and (steps % spec.telemetry_every == 0 or term.get(ids[0]) or trunc.get(ids[0])):
+                                           y=round(pos[1], 2), speed_kmh=round(speed * 3.6, 2), shuttle=n))
+            prev_active[k] = now_active
+            if spec.telemetry_every and (steps % spec.telemetry_every == 0 or term.get(k) or trunc.get(k)):
                 telemetry.append(TelemetrySample(
                     step=steps, t=round(t, 2), x=round(pos[0], 3), y=round(pos[1], 3),
-                    heading=round(float(v0.heading_theta), 4), speed_kmh=round(speed * 3.6, 2),
-                    steering=round(float(v0.steering), 4), throttle_brake=round(float(v0.throttle_brake), 4),
-                    min_dist_m=None if step_min is None else round(step_min, 2),
+                    heading=round(float(v.heading_theta), 4), speed_kmh=round(speed * 3.6, 2),
+                    steering=round(float(v.steering), 4), throttle_brake=round(float(v.throttle_brake), 4),
+                    min_dist_m=None if step_min is None else round(step_min, 2), shuttle=n,
                 ))
 
         for k in active:

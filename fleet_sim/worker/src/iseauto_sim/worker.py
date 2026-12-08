@@ -6,6 +6,8 @@
 Any number of workers can run in parallel (``docker compose up --scale worker=N``):
 the database hands every job to exactly one of them. On SIGTERM the current
 episode is finished and stored before exiting, so scaling down loses no work.
+The dashboard can also pause some of the running workers (active-worker limit, see
+``store.active_workers``): a worker checks the limit between episodes.
 """
 import argparse
 import logging
@@ -30,6 +32,8 @@ class Worker:
         self.stopping = False
         self.done = 0
         self._conn = None
+        self.slot: int | None = None  # active-worker slot held (see store.active_workers)
+        self._paused = False
 
     def stop(self, *_):
         if not self.stopping:
@@ -38,8 +42,24 @@ class Worker:
 
     def _db(self):
         if self._conn is None or self._conn.closed:
-            self._conn = store.connect()
+            self.slot = None  # advisory locks belong to the closed session
+            self._conn = store.connect(application_name=store.WORKER_APP_PREFIX + self.worker_id)
         return self._conn
+
+    def _may_work(self, conn) -> bool:
+        """Hold an active-worker slot if a limit is set. Called between episodes only, so lowering
+        the limit lets the current episode finish."""
+        limit = store.active_workers(conn)
+        if self.slot is not None and (limit is None or self.slot >= limit):
+            store.release_slot(conn, self.slot)
+            self.slot = None
+        if limit is None or self.slot is not None:
+            return True
+        for i in range(limit):
+            if store.try_slot(conn, i):
+                self.slot = i
+                return True
+        return False
 
     def _with_db(self, fn):
         """Run ``fn(conn)`` in a transaction, reconnecting with backoff if the database is unreachable."""
@@ -66,6 +86,16 @@ class Worker:
         log.info("worker %s started", self.worker_id)
         try:
             while not self.stopping and not (self.max_jobs and self.done >= self.max_jobs):
+                may_work = self._with_db(self._may_work)
+                if may_work == self._paused:  # state changed
+                    self._paused = not may_work
+                    if self._paused:
+                        log.info("paused: active-worker limit reached")
+                    else:
+                        log.info("active (slot %s)", "none, no limit" if self.slot is None else self.slot)
+                if self._paused:
+                    time.sleep(self.poll_s)
+                    continue
                 raw = self._with_db(lambda c: store.claim_job(c, self.worker_id, self.lease_s))
                 if raw is None:
                     if self.idle_exit_s and time.monotonic() - idle_since >= self.idle_exit_s:

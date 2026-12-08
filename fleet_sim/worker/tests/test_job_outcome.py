@@ -73,3 +73,13 @@ class TestOutcome:
 
     def test_active_events(self):
         assert oc.active_events({"crash_vehicle": True, "out_of_road": False}) == ["crash_vehicle"]
+
+
+def test_fleet_layout_validation():
+    assert JobSpec(seed=1).fleet_layout == "convoy"
+    assert JobSpec(seed=1, num_shuttles=3, fleet_layout="spread").fleet_layout == "spread"
+    with pytest.raises(JobValidationError):
+        JobSpec(seed=1, num_shuttles=3, fleet_layout="circle")
+    with pytest.raises(JobValidationError):
+        JobSpec(seed=1, fleet_layout="spread")  # needs num_shuttles
+    assert JobSpec.from_dict({"seed": 1}).fleet_layout == "convoy"  # specs stored before the field existed

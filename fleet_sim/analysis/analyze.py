@@ -332,12 +332,12 @@ def load_telemetry():
             columns=["run_id", "campaign_id", "seed", "outcome", "route_completion"])
         tel = pd.DataFrame(conn.execute(
             "SELECT t.run_id, t.step, t.t, t.heading, t.speed_kmh, t.steering, t.throttle_brake, t.min_dist_m "
-            "FROM telemetry t JOIN v_results v ON v.run_id = t.run_id WHERE v.campaign_id = ANY(%s)",
+            "FROM telemetry t JOIN v_results v ON v.run_id = t.run_id WHERE t.shuttle = 0 AND v.campaign_id = ANY(%s)",
             (camp,)).fetchall(),
             columns=["run_id", "step", "t", "heading", "speed", "steering", "throttle_brake", "min_dist"])
         ev = pd.DataFrame(conn.execute(
             "SELECT e.run_id, e.step, e.kind, e.speed_kmh FROM events e JOIN v_results v ON v.run_id = e.run_id "
-            "WHERE v.campaign_id = ANY(%s) ORDER BY e.run_id, e.step", (camp,)).fetchall(),
+            "WHERE e.shuttle = 0 AND v.campaign_id = ANY(%s) ORDER BY e.run_id, e.step", (camp,)).fetchall(),
             columns=["run_id", "step", "kind", "speed"])
     tel = tel.merge(runs[["run_id", "outcome"]], on="run_id").sort_values(["run_id", "step"])
     tel["tau"] = tel.t - tel.groupby("run_id").t.transform("max")  # 0 = last step (impact, exit, arrival)
@@ -550,6 +550,65 @@ def fleet_section():
     save(fig, "fleet")
 
 
+# ---------------------------------------------------------------- fleet: convoy vs spread layout
+SPREAD = "stress-fleet-spread"
+LAYOUT_LABEL = {"convoy": "colonna", "spread": "partenze diverse"}
+
+
+def fleet_spread_section():
+    """stress-fleet-spread (fleet_layout "spread") against the convoy runs of stress-fleet on the same seeds."""
+    with psycopg.connect(DB) as conn:
+        cur = conn.execute("SELECT campaign_id, seed, num_shuttles, shuttle, outcome, crash_with "
+                           "FROM v_shuttle_results WHERE campaign_id IN (%s, %s)", (FLEET, SPREAD))
+        sh = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
+    sp = sh[sh.campaign_id == SPREAD]
+    if sp.empty:
+        return
+    if (sp.outcome == "error").any():
+        raise SystemExit("error outcomes in the spread fleet campaign: retry or exclude them first")
+    seeds = sorted(sp.seed.unique())
+    sh = sh[sh.seed.isin(seeds)].copy()
+    sh["layout"] = np.where(sh.campaign_id == SPREAD, "spread", "convoy")
+    sh["success"] = (sh.outcome == "success").astype(int)
+    sizes = sorted(sp.num_shuttles.unique())
+    md.extend(["", "### Partenze e destinazioni diverse", "",
+               f"Stessi {len(seeds)} scenari con " + " e ".join(str(n) for n in sizes) + " shuttle: in colonna "
+               f"(`{FLEET}`) e con partenze e destinazioni diverse (`{SPREAD}`). Lo shuttle 0 ha la stessa partenza "
+               "e la stessa destinazione nelle due disposizioni; gli altri entrano dalle strade laterali.", ""])
+    sub = sh[sh.num_shuttles.isin(sizes)].copy()
+    sub["gruppo"] = sub.num_shuttles.astype(str) + " shuttle, " + sub.layout.map(LAYOUT_LABEL)
+    sub = sub.sort_values(["num_shuttles", "layout", "seed", "shuttle"])
+    md.extend(["Esito di tutti gli shuttle:", ""] + outcome_table(sub, "gruppo"))
+    md.extend(["", "| flotta | disposizione | collisioni con veicoli | con un altro shuttle | episodi con tutti arrivati |",
+               "|---|---|---|---|---|"])
+    for n in sizes:
+        for lay in ("convoy", "spread"):
+            g = sub[(sub.num_shuttles == n) & (sub.layout == lay)]
+            c = g[g.crash_with.notna()]
+            e = g.groupby("seed").success.min()
+            md.append(f"| {n} shuttle | {LAYOUT_LABEL[lay]} | {len(c)} | {int((c.crash_with == 'shuttle').sum())} | "
+                      f"{pct(int(e.sum()), len(e))} |")
+    s0 = sh[sh.shuttle == 0].copy()
+    s0["cond"] = s0.num_shuttles.astype(str) + "-" + s0.layout
+    md.extend(["", "Shuttle 0, confronto appaiato sugli stessi seed (McNemar esatto):", "",
+               "| confronto | coppie | successo solo con A | successo solo con B | p |", "|---|---|---|---|---|"])
+    for n in sizes:
+        k, a, b, p = paired_mcnemar(s0, "cond", f"{n}-convoy", f"{n}-spread", ["seed"])
+        md.append(f"| {n} shuttle: colonna (A) vs partenze diverse (B) | {k} | {a} | {b} | {p:.3g} |")
+        k, a, b, p = paired_mcnemar(s0, "cond", "1-convoy", f"{n}-spread", ["seed"])
+        md.append(f"| da solo (A) vs {n} shuttle con partenze diverse (B) | {k} | {a} | {b} | {p:.3g} |")
+    md.append("")
+
+    groups = []
+    for n in sizes:
+        for lay in ("convoy", "spread"):
+            g = sub[(sub.num_shuttles == n) & (sub.layout == lay)]
+            groups.append((f"{n} shuttle, {LAYOUT_LABEL[lay]}", {o: (g.outcome == o).mean() for o in OUTCOMES}))
+    fig, ax = plt.subplots(figsize=(7, 3.2))
+    stacked_outcomes(ax, groups)
+    save(fig, "fleet-spread")
+
+
 # ---------------------------------------------------------------- LLM scenarios vs random sampling
 LLM, RANDOM_SC = "stress-llm-terrenzi", "stress-random-scenarios"
 # Terrenzi thesis, Tab. 5.1/5.2: SR, CR, ORR, TR (%) of the 4 Gemini scenarios, 50 episodes each.
@@ -695,6 +754,7 @@ def main():
     policies(df)
     telemetry_section()
     fleet_section()
+    fleet_spread_section()
     llm_section()
     (OUT / "summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print("\n".join(md))

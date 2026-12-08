@@ -194,6 +194,36 @@ Shuttle 0 è l'ultimo della colonna; quello con l'indice più alto è in testa.
 | 1 vs 3 shuttle | 100 | 10 | 28 | 0.0051 |
 | 1 vs 5 shuttle | 100 | 10 | 32 | 0.000941 |
 
+
+### Partenze e destinazioni diverse
+
+Stessi 100 scenari con 3 e 5 shuttle: in colonna (`stress-fleet`) e con partenze e destinazioni diverse (`stress-fleet-spread`). Lo shuttle 0 ha la stessa partenza e la stessa destinazione nelle due disposizioni; gli altri entrano dalle strade laterali.
+
+Esito di tutti gli shuttle:
+
+| gruppo | n | successo | collisione | uscita di strada | timeout |
+|---|---|---|---|---|---|
+| 3 shuttle, colonna | 300 | 51.3% [45.7, 56.9] | 36.7% [31.4, 42.3] | 11.0% [7.9, 15.0] | 1.0% [0.3, 2.9] |
+| 3 shuttle, partenze diverse | 300 | 56.3% [50.7, 61.8] | 27.0% [22.3, 32.3] | 13.0% [9.7, 17.3] | 3.7% [2.1, 6.4] |
+| 5 shuttle, colonna | 500 | 50.0% [45.6, 54.4] | 37.2% [33.1, 41.5] | 12.6% [10.0, 15.8] | 0.2% [0.0, 1.1] |
+| 5 shuttle, partenze diverse | 500 | 57.6% [53.2, 61.9] | 28.2% [24.4, 32.3] | 11.4% [8.9, 14.5] | 2.8% [1.7, 4.6] |
+
+| flotta | disposizione | collisioni con veicoli | con un altro shuttle | episodi con tutti arrivati |
+|---|---|---|---|---|
+| 3 shuttle | colonna | 110 | 18 | 27.0% [19.3, 36.4] |
+| 3 shuttle | partenze diverse | 81 | 13 | 26.0% [18.4, 35.4] |
+| 5 shuttle | colonna | 186 | 72 | 19.0% [12.5, 27.8] |
+| 5 shuttle | partenze diverse | 141 | 21 | 9.0% [4.8, 16.2] |
+
+Shuttle 0, confronto appaiato sugli stessi seed (McNemar esatto):
+
+| confronto | coppie | successo solo con A | successo solo con B | p |
+|---|---|---|---|---|
+| 3 shuttle: colonna (A) vs partenze diverse (B) | 100 | 23 | 8 | 0.0107 |
+| da solo (A) vs 3 shuttle con partenze diverse (B) | 100 | 11 | 14 | 0.69 |
+| 5 shuttle: colonna (A) vs partenze diverse (B) | 100 | 27 | 10 | 0.00763 |
+| da solo (A) vs 5 shuttle con partenze diverse (B) | 100 | 11 | 16 | 0.442 |
+
 ## 9. Scenari generati da LLM e campionamento casuale
 
 I 4 scenari generati da Gemini nella tesi di Terrenzi e 50 scenari estratti a caso nello stesso spazio di parametri concesso all'LLM (mappa di 4 blocchi qualsiasi, traffico 0,15-0,25, ostacoli 0-0,2, passeggeri 0-6). Ogni scenario gira sugli stessi 50 seed, orizzonte 2500.

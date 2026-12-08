@@ -8,7 +8,7 @@
 --            for a lease; the orchestrator re-queues jobs whose lease expired (dead worker).
 -- * runs   : one row per execution attempt of a job (a crashed worker may retry).
 -- * events : collisions / out-of-road moments inside a run.
--- * telemetry : sampled ego state time series of a run.
+-- * telemetry : sampled ego state time series of a run (of every shuttle in multi-shuttle runs).
 -- * shuttle_runs : per-shuttle outcome of a multi-shuttle run (jobs.num_shuttles not NULL).
 -- Job parameters are stored as typed columns (for SQL analysis) and as the full
 -- JobSpec in `spec` (so the exact input can always be re-run).
@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS events (
     x          REAL NOT NULL,
     y          REAL NOT NULL,
     speed_kmh  REAL NOT NULL,
-    PRIMARY KEY (run_id, step, kind)
+    shuttle    SMALLINT NOT NULL DEFAULT 0,  -- multi-shuttle runs: which shuttle (0 otherwise)
+    PRIMARY KEY (run_id, shuttle, step, kind)
 );
 
 CREATE TABLE IF NOT EXISTS telemetry (
@@ -100,7 +101,8 @@ CREATE TABLE IF NOT EXISTS telemetry (
     steering        REAL NOT NULL,
     throttle_brake  REAL NOT NULL,
     min_dist_m      REAL,
-    PRIMARY KEY (run_id, step)
+    shuttle         SMALLINT NOT NULL DEFAULT 0,  -- multi-shuttle runs: which shuttle (0 otherwise)
+    PRIMARY KEY (run_id, shuttle, step)
 );
 
 -- One row per shuttle of a multi-shuttle run (the run row itself describes shuttle 0).
@@ -153,3 +155,11 @@ SELECT v.campaign_id, v.job_id, v.seed, v.map, v.traffic_density, v.accident_pro
        s.max_speed_kmh, s.mean_speed_kmh, s.crash_with
 FROM v_results v
 JOIN shuttle_runs s ON s.run_id = v.run_id;
+
+-- Runtime settings changed from the dashboard.
+-- active_workers: how many of the running workers may take jobs (no row = all of them).
+CREATE TABLE IF NOT EXISTS settings (
+    key         TEXT PRIMARY KEY,
+    value       JSONB NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);

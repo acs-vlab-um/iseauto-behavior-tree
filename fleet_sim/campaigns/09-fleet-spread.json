@@ -1,0 +1,11 @@
+{
+  "id": "stress-fleet-spread",
+  "name": "Fleet with different starts and destinations",
+  "description": "Same scenarios as stress-fleet (seeds 10-109, 5 blocks, traffic 0.14) with 3 and 5 shuttles in the 'spread' layout: shuttle 0 starts as in the convoy, the others enter from the side roads of the map and drive to their own exits. Compared pairwise with the convoy runs and the 1-shuttle control of stress-fleet (episodes are deterministic, so they are not repeated).",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 10, "count": 100},
+    "params": {"num_shuttles": [3, 5]},
+    "fixed": {"map": 5, "traffic_density": 0.14, "horizon": 2000, "fleet_layout": "spread"}
+  }
+}

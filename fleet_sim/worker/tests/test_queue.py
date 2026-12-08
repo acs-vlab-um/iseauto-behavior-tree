@@ -107,3 +107,51 @@ def test_expired_lease_is_requeued_and_late_worker_cannot_settle(campaign):
         store.finish_job(conn, "dead", _result(spec, "success"))  # late result: stored, status untouched
         conn.commit()
         assert _status(spec["job_id"]) == ("running", 2, "alive")
+
+
+@pytest.fixture
+def no_worker_limit():
+    """Run with no active-worker limit and restore the previous one; skipped if workers are connected,
+    since they would compete for the slots."""
+    with store.connect() as conn:
+        online = conn.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE %s",
+                              (store.WORKER_APP_PREFIX + "%",)).fetchone()[0]
+        if online:
+            pytest.skip("workers connected: they would take the slots")
+        previous = store.active_workers(conn)
+        store.set_active_workers(conn, None)
+    yield
+    with store.connect() as conn:
+        store.set_active_workers(conn, previous)
+
+
+def _set_limit(n):
+    with store.connect() as conn:
+        store.set_active_workers(conn, n)
+
+
+def test_active_worker_limit(no_worker_limit):
+    from iseauto_sim.worker import Worker
+
+    a, b = Worker(), Worker()
+    b.worker_id += "-b"
+    try:
+        assert a._may_work(a._db()) and b._may_work(b._db())  # no limit: everybody works, no slot
+        assert a.slot is None and b.slot is None
+
+        _set_limit(1)
+        assert a._may_work(a._db()) and a.slot == 0
+        assert not b._may_work(b._db()) and b.slot is None  # slot 0 taken: b pauses
+
+        _set_limit(0)
+        assert not a._may_work(a._db()) and a.slot is None  # a gives its slot back between episodes
+
+        _set_limit(1)
+        assert b._may_work(b._db()) and b.slot == 0
+        a._conn.close()
+        b._conn.close()  # a closed session frees its slot
+        assert a._may_work(a._db()) and a.slot == 0
+    finally:
+        for w in (a, b):
+            if w._conn is not None:
+                w._conn.close()

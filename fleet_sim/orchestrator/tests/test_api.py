@@ -69,18 +69,27 @@ def test_cancel_and_retry(client, campaign_id):
     assert jobs["queued"] == 1 and jobs["cancelled"] == 5
 
 
-def test_results_and_summary(client, campaign_id):
-    client.post("/campaigns", json={"id": campaign_id, "name": "r", "generator": GRID})
-    with store.connect() as conn:  # other campaigns may be queued: take a job of ours directly
+def _store_one_run(campaign_id):
+    """Finish one job of the campaign with a fake result (other campaigns may be queued: take ours directly)."""
+    with store.connect() as conn:
         spec = conn.execute("SELECT spec FROM jobs WHERE campaign_id = %s ORDER BY seq LIMIT 1",
                             (campaign_id,)).fetchone()[0]
-        conn.execute("UPDATE jobs SET status = 'running', claimed_by = 'w', attempts = 1 WHERE id = %s",
-                     (spec["job_id"],))
-        store.finish_job(conn, "w", {
+        conn.execute("UPDATE jobs SET status = 'running', claimed_by = 'w', attempts = 1, started_at = now() "
+                     "WHERE id = %s", (spec["job_id"],))
+        return store.finish_job(conn, "w", {
             "job": spec, "outcome": "success", "outcome_legacy": "success", "final_flags": {}, "steps": 10,
             "sim_time_s": 1.0, "wall_time_s": 0.5, "route_completion": 1.0, "distance_m": 10.0,
             "ego_mass_kg": 1250.0, "max_speed_kmh": 20.0, "mean_speed_kmh": 10.0, "max_decel_mps2": 1.0,
-            "min_dist_m": None, "traffic_vehicles": 0, "events": [], "telemetry": [], "worker": {}})
+            "min_dist_m": None, "traffic_vehicles": 0,
+            "events": [{"step": 5, "t": 0.5, "kind": "crash_vehicle", "x": 1.0, "y": 0.0, "speed_kmh": 10.0}],
+            "telemetry": [{"step": s, "t": s / 10, "x": float(s), "y": 0.0, "heading": 0.0, "speed_kmh": 10.0,
+                           "steering": 0.0, "throttle_brake": 0.1, "min_dist_m": None} for s in (5, 10)],
+            "worker": {}})
+
+
+def test_results_and_summary(client, campaign_id):
+    client.post("/campaigns", json={"id": campaign_id, "name": "r", "generator": GRID})
+    _store_one_run(campaign_id)
     c = client.get(f"/campaigns/{campaign_id}").json()
     assert c["jobs"]["done"] == 1 and c["summary"]["success_rate"] == 100.0
     assert c["episodes_per_min"] > 0
@@ -91,3 +100,69 @@ def test_results_and_summary(client, campaign_id):
 
 def test_unknown_campaign_404(client):
     assert client.get("/campaigns/does-not-exist").status_code == 404
+
+
+def test_preview_counts_without_queueing(client):
+    before = client.get("/queue").json()["queued"]
+    r = client.post("/campaigns/preview", json=GRID)
+    assert r.status_code == 200 and r.json()["jobs"] == 6 and len(r.json()["sample"]) == 3
+    assert "job_id" not in r.json()["sample"][0]
+    assert client.get("/queue").json()["queued"] == before
+    assert client.post("/campaigns/preview", json={"type": "?"}).status_code == 422
+
+
+def test_recent_and_run_detail(client, campaign_id):
+    client.post("/campaigns", json={"id": campaign_id, "name": "d", "generator": GRID})
+    run_id = _store_one_run(campaign_id)
+    recent = client.get(f"/campaigns/{campaign_id}/recent").json()
+    assert [r["run_id"] for r in recent] == [run_id] and recent[0]["outcome"] == "success"
+    run = client.get(f"/runs/{run_id}").json()
+    assert run["campaign_id"] == campaign_id and [p["step"] for p in run["telemetry"]] == [5, 10]
+    assert run["events"][0]["kind"] == "crash_vehicle" and run["shuttles"] == []
+    assert {p["shuttle"] for p in run["telemetry"]} == {0} and run["events"][0]["shuttle"] == 0
+    assert run["fleet_layout"] == "convoy"
+    assert client.get("/runs/999999999").status_code == 404
+    assert next(c for c in client.get("/campaigns").json() if c["id"] == campaign_id)["success_rate"] == 100.0
+
+
+def test_throughput_has_one_row_per_minute(client):
+    rows = client.get("/throughput", params={"minutes": 7}).json()
+    assert len(rows) == 7 and all(r["episodes"] >= 0 for r in rows)
+
+
+def test_worker_pool_limit(client):
+    previous = client.get("/workers/pool").json()["limit"]
+    try:
+        assert client.put("/workers/pool", json={"active": 2}).json()["limit"] == 2
+        assert client.get("/workers/pool").json()["limit"] == 2
+        assert client.put("/workers/pool", json={"active": None}).json()["limit"] is None
+        assert client.put("/workers/pool", json={"active": -1}).status_code == 422
+    finally:
+        client.put("/workers/pool", json={"active": previous})
+
+
+def test_dashboard_and_templates(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "iseAuto" in r.text
+    names = [t["file"] for t in client.get("/templates").json()]
+    assert "01-baseline.json" in names
+
+
+def test_replay_request(client, campaign_id):
+    with store.connect() as conn:
+        if store.replay_available(conn):
+            pytest.skip("a 3D replay service is running: a request would open its window")
+    client.post("/campaigns", json={"id": campaign_id, "name": "r", "generator": GRID})
+    run_id = _store_one_run(campaign_id)
+    assert client.get("/replay").json()["available"] is False
+    assert client.post(f"/runs/{run_id}/replay").status_code == 409  # nobody listening: refused
+    assert client.post("/runs/999999999/replay").status_code == 404
+    assert client.post(f"/runs/{run_id}/replay?shuttle=2").status_code == 404  # not a fleet episode
+
+    import psycopg
+    with psycopg.connect(store.database_url(), autocommit=True, application_name=store.REPLAY_APP) as listener:
+        listener.execute(f"LISTEN {store.REPLAY_CHANNEL}")
+        assert client.get("/replay").json()["available"] is True
+        assert client.post(f"/runs/{run_id}/replay").status_code == 202
+        notes = list(listener.notifies(timeout=5, stop_after=1))
+    assert [n.payload for n in notes] == [str(run_id)]  # fleet episodes: "run_id:shuttle"

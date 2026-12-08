@@ -1,0 +1,7 @@
+# 3D replay of stored episodes: the worker image (same Linux build of MetaDrive and Bullet, so the
+# episode is bit-identical to the stored one) plus a software OpenGL driver. The window is shown on
+# the Windows desktop through WSLg (see the "replay" service in docker-compose.yml).
+FROM iseauto-worker
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgl1-mesa-dri libglx-mesa0 libx11-6 libxext6 libxrender1 \
+ && rm -rf /var/lib/apt/lists/*

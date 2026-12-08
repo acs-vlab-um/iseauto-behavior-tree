@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iseAuto · stress test distribuito</title>
+<style>
+  /* Self-contained (no CDN): the dashboard must work offline. Colors of the outcomes are the
+     ones of the thesis figures (analysis/analyze.py, SERIES / OUTCOME_COLORS). */
+  :root {
+    --bg: #f4f5f7; --surface: #ffffff; --ink: #1c2430; --ink2: #5b6573; --ink3: #8a93a0;
+    --line: #e3e6ea; --grid: #eef0f2; --accent: #2a78d6;
+    --success: #2a78d6; --collision: #eb6834; --out_of_road: #1baf7a; --timeout: #eda100;
+    --other: #8a93a0; --error: #b03a2e;
+    --ok: #1d8a4e; --warn: #b7791f; --bad: #b03a2e;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 24px; padding: 14px 24px; background: var(--surface);
+           border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  header h1 span { color: var(--ink2); font-weight: 400; }
+  .find { display: flex; align-items: center; gap: 6px; }
+  .find input { width: 120px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px;
+    font: inherit; background: var(--surface); color: inherit; }
+  .chips { display: flex; gap: 18px; margin-left: auto; }
+  .chip { display: flex; flex-direction: column; align-items: flex-end; }
+  .chip b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .chip small { color: var(--ink2); font-size: 11.5px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  main { padding: 18px 24px 40px; display: grid; gap: 18px;
+         grid-template-columns: repeat(12, minmax(0, 1fr)); max-width: 1600px; margin: 0 auto; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+          padding: 16px 18px; min-width: 0; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; font-weight: 650; display: flex; align-items: center; gap: 10px; }
+  .card h2 .sub { color: var(--ink2); font-weight: 400; font-size: 12.5px; }
+  .span4 { grid-column: span 4; } .span5 { grid-column: span 5; } .span6 { grid-column: span 6; }
+  .span7 { grid-column: span 7; } .span8 { grid-column: span 8; } .span12 { grid-column: span 12; }
+  @media (max-width: 1100px) { .span4, .span5, .span6, .span7, .span8 { grid-column: span 12; } }
+  .muted { color: var(--ink2); } .small { font-size: 12.5px; }
+  .num { font-variant-numeric: tabular-nums; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { border: 1px solid var(--line); background: var(--surface); border-radius: 7px; padding: 6px 12px;
+           cursor: pointer; }
+  button:hover { border-color: var(--ink3); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.07); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select, textarea { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px;
+                            background: var(--surface); width: 100%; }
+  textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; min-height: 220px; }
+  label { display: block; font-size: 12px; color: var(--ink2); margin-bottom: 3px; }
+  .form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
+  .form .wide { grid-column: span 2; } .form .full { grid-column: span 4; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .tabs button { border: 0; border-radius: 0; padding: 5px 14px; }
+  .tabs button.on { background: var(--ink); color: #fff; }
+  .msg { font-size: 12.5px; min-height: 18px; }
+  .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+  #dlg { position: fixed; inset: 0; background: rgba(15,23,42,.35); display: none; align-items: center; justify-content: center; z-index: 50; }
+  #dlg.on { display: flex; }
+  #dlg .box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 22px;
+              max-width: 420px; box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+  #dlg p { margin: 0 0 16px; line-height: 1.45; } #dlg .row { display: flex; gap: 8px; justify-content: flex-end; }
+
+  /* workers */
+  .pool { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+  .big { font-size: 40px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; }
+  .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; }
+  .stepper button { border: 0; font-size: 18px; width: 34px; padding: 3px 0; }
+  .stepper span { min-width: 54px; text-align: center; font-weight: 600; }
+  .wlist { max-height: 300px; overflow: auto; border-top: 1px solid var(--line); }
+  .w { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; padding: 7px 2px;
+       border-bottom: 1px solid var(--grid); align-items: center; font-size: 12.5px; }
+  .w .id { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 600; font-size: 12px; color: var(--ink2); padding: 6px 8px;
+       border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+  td.r, th.r { text-align: right; }
+  tbody tr { cursor: pointer; } tbody tr:hover { background: #f7f9fb; }
+  tbody tr.sel { background: #eaf2fc; }
+  .scroll { max-height: 420px; overflow: auto; }
+  .bar { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; min-width: 80px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+  .tag { display: inline-flex; align-items: center; font-size: 12px; }
+
+  /* charts */
+  svg text { font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--ink2); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; margin-top: 8px; }
+  .legend span { display: inline-flex; align-items: center; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; display: inline-block; }
+  #tip { position: fixed; pointer-events: none; background: var(--ink); color: #fff; padding: 6px 9px;
+         border-radius: 6px; font-size: 12px; line-height: 1.35; z-index: 20; display: none; max-width: 260px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; }
+  .kv dt { color: var(--ink2); } .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .empty { color: var(--ink3); font-size: 13px; padding: 18px 0; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>iseAuto <span>· stress test distribuito</span></h1>
+  <form class="find" id="find" autocomplete="off">
+    <input id="find-id" type="number" min="1" step="1" placeholder="episodio n." aria-label="numero dell'episodio">
+    <button type="submit">Apri</button>
+  </form>
+  <div class="chips">
+    <div class="chip"><b id="h-workers">–</b><small>worker attivi / connessi</small></div>
+    <div class="chip"><b id="h-queue">–</b><small>job in coda</small></div>
+    <div class="chip"><b id="h-running">–</b><small>in esecuzione</small></div>
+    <div class="chip"><b id="h-rate">–</b><small>episodi/min (ultimi 5)</small></div>
+    <div class="chip"><b id="h-db"><span class="dot" style="background:var(--ink3)"></span>–</b><small>database</small></div>
+  </div>
+</header>
+
+<main>
+  <section class="card span4">
+    <h2>Worker <span class="sub" id="pool-sub"></span></h2>
+    <div class="pool">
+      <div><div class="big" id="pool-active">–</div><div class="muted small" id="pool-online"></div></div>
+      <div style="margin-left:auto; text-align:right">
+        <label>worker attivi</label>
+        <div class="stepper"><button id="pool-minus" title="un worker in meno">−</button><span id="pool-limit">tutti</span><button id="pool-plus" title="un worker in più">+</button></div>
+        <div style="margin-top:6px"><button class="small" id="pool-all">tutti</button></div>
+      </div>
+    </div>
+    <div class="wlist" id="wlist"></div>
+    <p class="muted small" style="margin:10px 0 0">I worker oltre il limite finiscono l'episodio in corso e si mettono in pausa.
+      Per avviarne altri: <code>docker compose up -d --scale worker=N</code>.</p>
+  </section>
+
+  <section class="card span8">
+    <h2>Episodi completati al minuto <span class="sub">ultimi 30 minuti, tutte le campagne</span></h2>
+    <div id="thr"></div>
+  </section>
+
+  <section class="card span7">
+    <h2>Campagne <span class="sub" id="camp-sub"></span>
+      <input id="camp-filter" placeholder="filtra per nome" style="margin-left:auto; width:200px">
+    </h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Campagna</th><th>Avanzamento</th><th class="r">Episodi</th><th class="r">Ep./min</th>
+        <th class="r">Fine stimata</th><th class="r">Successo</th></tr></thead>
+      <tbody id="camps"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card span5">
+    <h2>Nuova campagna
+      <span class="tabs" style="margin-left:auto"><button id="tab-grid" class="on">Griglia</button><button id="tab-json">JSON</button></span>
+    </h2>
+    <div class="form">
+      <div class="wide"><label>Nome</label><input id="f-name" placeholder="es. Demo traffico"></div>
+      <div class="wide"><label>Parti da un modello</label><select id="f-template"><option value="">—</option></select></div>
+    </div>
+    <div id="grid-form" class="form" style="margin-top:10px">
+      <div><label>Primo seed</label><input id="g-seed" type="number" value="0" min="0"></div>
+      <div><label>Numero di seed</label><input id="g-count" type="number" value="20" min="1"></div>
+      <div class="wide"><label>Mappa (n. blocchi o stringa, es. 5 o OXCS)</label><input id="g-map" value="5"></div>
+      <div class="wide"><label>Densità traffico (valori separati da virgola)</label><input id="g-traffic" value="0.05, 0.15, 0.25"></div>
+      <div><label>Prob. incidente</label><input id="g-accident" value="0"></div>
+      <div><label>Passeggeri</label><input id="g-pass" value="0"></div>
+      <div><label>Politica</label><select id="g-policy">
+        <option value="expert">Expert (con rumore)</option><option value="expert_deterministic">Expert deterministica</option>
+        <option value="idm">IDM (a regole)</option></select></div>
+      <div><label>Profilo</label><select id="g-profile"><option value="reference">reference</option><option value="strict">strict</option></select></div>
+      <div><label>Shuttle nella scena</label><select id="g-shuttles"><option value="">1 (standard)</option>
+        <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+      <div class="wide"><label>Disposizione degli shuttle</label><select id="g-layout" disabled>
+        <option value="convoy">In colonna, stessa destinazione</option>
+        <option value="spread">Partenze e destinazioni diverse</option>
+        <option value="both">Entrambe (confronto sugli stessi seed)</option></select></div>
+      <div><label>Orizzonte (passi)</label><input id="g-horizon" type="number" value="2000" min="1"></div>
+    </div>
+    <div id="json-form" style="display:none; margin-top:10px">
+      <label>Generatore (grid, random o list: vedi <a href="/docs" target="_blank">API</a>)</label>
+      <textarea id="f-json" spellcheck="false"></textarea>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="btn-preview">Verifica</button>
+      <button id="btn-launch" class="primary">Avvia campagna</button>
+      <span class="msg" id="f-msg"></span>
+    </div>
+  </section>
+
+  <section class="card span12" id="detail" style="display:none">
+    <h2><span id="d-name"></span> <span class="sub" id="d-id"></span>
+      <span class="row" style="margin-left:auto">
+        <button id="d-retry">Riprova i falliti</button>
+        <button id="d-cancel" class="danger">Annulla i job in coda</button>
+      </span>
+    </h2>
+    <p class="muted small" id="d-desc" style="margin:-6px 0 12px"></p>
+    <div style="display:grid; grid-template-columns: minmax(0,5fr) minmax(0,7fr); gap: 24px">
+      <div>
+        <div class="kv" id="d-kv" style="margin-bottom:14px"></div>
+        <div style="font-size:12px; color:var(--ink2); margin-bottom:6px">Esiti</div>
+        <div id="d-outcomes"></div>
+      </div>
+      <div>
+        <div style="font-size:12px; color:var(--ink2); margin-bottom:6px">Ultimi episodi (clic per la traiettoria)</div>
+        <div class="scroll" style="max-height:300px"><table>
+          <thead><tr><th>Ora</th><th class="r">Seed</th><th>Mappa</th><th class="r">Traffico</th>
+            <th class="r">Incid.</th><th class="r">Pass.</th><th>Esito</th><th class="r">Percorso</th><th class="r">Durata</th></tr></thead>
+          <tbody id="d-recent"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card span12" id="episode" style="display:none">
+    <h2>Episodio <span id="e-title"></span> <span class="sub" id="e-sub"></span>
+      <span class="row" style="margin-left:auto"><button id="e-3d" class="primary">Rivedi in 3D</button><button id="e-play">▶ Riproduci</button><button id="e-close">Chiudi</button></span>
+    </h2>
+    <div style="display:grid; grid-template-columns: minmax(0,6fr) minmax(0,6fr) minmax(0,3fr); gap: 22px; align-items:start">
+      <div><div class="muted small" style="margin-bottom:4px">Traiettoria (vista dall'alto)</div><div id="e-map"></div></div>
+      <div>
+        <div class="muted small" style="margin-bottom:4px">Velocità (km/h)</div><div id="e-speed"></div>
+        <div class="muted small" style="margin:10px 0 4px">Distanza dal veicolo più vicino (m)</div><div id="e-dist"></div>
+      </div>
+      <dl class="kv" id="e-kv"></dl>
+    </div>
+    <div id="e-fleet" style="margin-top:14px; display:none">
+      <div class="muted small" style="margin-bottom:4px">Shuttle dell'episodio (clic su una riga per vederne grafici e 3D)</div>
+      <div class="scroll"><table>
+        <thead><tr><th>Shuttle</th><th>Esito</th><th class="r">Percorso</th><th class="r">Distanza</th>
+          <th class="r">Velocità max / media</th><th>Urto con</th></tr></thead>
+        <tbody id="e-fleet-rows"></tbody></table></div>
+    </div>
+    <div class="small muted" id="e-3d-msg" style="margin-top:12px; min-height:18px"></div>
+  </section>
+</main>
+<div id="tip"></div>
+
+<script>
+"use strict";
+const OUTCOMES = ["success", "collision", "out_of_road", "timeout", "other", "error"];
+const OUT_LABEL = { success: "successo", collision: "collisione", out_of_road: "uscita di strada",
+                    timeout: "tempo scaduto", other: "altro", error: "errore" };
+const EVENT_LABEL = { crash_vehicle: "urto con veicolo", crash_object: "urto con oggetto",
+                      crash_sidewalk: "urto marciapiede", out_of_road: "uscita di strada",
+                      on_continuous_line: "linea continua", on_broken_line: "linea tratteggiata",
+                      out_of_route: "fuori percorso", crash_building: "urto edificio" };
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const color = o => cssVar("--" + o) || cssVar("--other");
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const nf = (x, d = 0) => x == null ? "–" : Number(x).toLocaleString("it-IT", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = x => x == null ? "–" : nf(x, 1) + "%";
+const SVGNS = "http://www.w3.org/2000/svg";
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const body = r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(typeof body === "object" ? (body.detail?.[0]?.msg || body.detail || JSON.stringify(body)) : body);
+  return body;
+}
+
+// ---------------------------------------------------------------- tooltip
+const tip = $("tip");
+function showTip(ev, html) { tip.innerHTML = html; tip.style.display = "block";
+  const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + "px"; tip.style.top = (ev.clientY + 14) + "px"; }
+function hideTip() { tip.style.display = "none"; }
+
+function svg(w, h) { const s = document.createElementNS(SVGNS, "svg");
+  s.setAttribute("viewBox", `0 0 ${w} ${h}`); s.setAttribute("width", "100%"); s.style.display = "block"; return s; }
+function add(parent, tag, attrs = {}, text) { const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text; parent.appendChild(e); return e; }
+// Axis with round ticks: about `target` steps of 1, 2, 2.5 or 5 times a power of ten.
+function niceScale(v, target = 4) { v = Math.max(v, 1e-9); const raw = v / target, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;
+  const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p, n = Math.ceil(v / step - 1e-9);
+  return { max: n * step, step, n, digits: step < 1 ? (step * 10 % 1 ? 2 : 1) : step % 1 ? 1 : 0 }; }
+
+// ---------------------------------------------------------------- header + workers
+let poolLimit = null, poolOnline = 0;
+async function refreshPool() {
+  try {
+    const [q, p] = await Promise.all([api("/queue"), api("/workers/pool")]);
+    $("h-db").innerHTML = `<span class="dot" style="background:var(--ok)"></span>ok`;
+    $("h-queue").textContent = nf(q.queued); $("h-running").textContent = nf(q.running);
+    $("h-workers").textContent = `${p.active} / ${p.online}`;
+    poolLimit = p.limit; poolOnline = p.online;
+    $("pool-active").textContent = p.active;
+    $("pool-online").textContent = `attivi su ${p.online} connessi`;
+    $("pool-limit").textContent = p.limit == null ? "tutti" : p.limit;
+    $("pool-sub").textContent = p.limit == null ? "nessun limite" : `limite ${p.limit}`;
+    const now = Date.now();
+    $("wlist").innerHTML = p.workers.length ? p.workers.map(w => {
+      const busy = w.current_job, st = !w.active ? ["var(--ink3)", "in pausa"] : busy ? ["var(--ok)", "in esecuzione"] : ["var(--warn)", "in attesa di job"];
+      const job = busy ? `${esc(busy.campaign_id)} · seed ${busy.seed} · ${Math.max(0, Math.round((now - Date.parse(busy.started_at)) / 1000))} s` : st[1];
+      return `<div class="w"><span class="dot" style="background:${st[0]}" title="${st[1]}"></span>
+        <div><div class="id">${esc(w.worker_id)}</div><div class="muted">${job}</div></div>
+        <div class="muted num" style="text-align:right">${w.episodes_10min} ep./10 min<br>${w.mean_episode_s == null ? "" : nf(w.mean_episode_s, 1) + " s/ep."}</div></div>`;
+    }).join("") : `<div class="empty">Nessun worker connesso.<br>Avviali con <code>docker compose up -d --scale worker=N</code>.</div>`;
+  } catch (e) {
+    $("h-db").innerHTML = `<span class="dot" style="background:var(--bad)"></span>non raggiungibile`;
+  }
+}
+async function setLimit(v) {
+  try { await api("/workers/pool", { method: "PUT", body: JSON.stringify({ active: v }) }); } catch (e) { notify(e.message); }
+  refreshPool();
+}
+$("pool-minus").onclick = () => setLimit(Math.max(0, (poolLimit ?? poolOnline) - 1));
+$("pool-plus").onclick = () => { const n = (poolLimit ?? poolOnline) + 1; setLimit(n >= poolOnline ? null : n); };
+$("pool-all").onclick = () => setLimit(null);
+
+// ---------------------------------------------------------------- throughput chart
+async function refreshThroughput() {
+  let data; try { data = await api("/throughput?minutes=30"); } catch { return; }
+  const box = $("thr"), W = Math.max(box.clientWidth, 300), H = 210, L = 34, B = 22, T = 8;
+  const sc = niceScale(Math.max(...data.map(d => d.episodes), 4)), max = sc.max;
+  const s = svg(W, H), n = data.length, bw = (W - L) / n;
+  for (let i = 0; i <= sc.n; i++) { const y = T + (H - B - T) * (1 - i / sc.n);
+    add(s, "line", { x1: L, x2: W, y1: y, y2: y, stroke: cssVar("--grid") });
+    add(s, "text", { x: L - 6, y: y + 4, "text-anchor": "end" }, nf(i * sc.step, sc.digits)); }
+  data.forEach((d, i) => {
+    const h = (H - B - T) * d.episodes / max, x = L + i * bw;
+    if (d.episodes > 0) add(s, "rect", { x: x + 1, y: H - B - h, width: Math.max(bw - 2, 1), height: h, rx: Math.min(3, bw / 3), fill: cssVar("--accent") });
+    const hit = add(s, "rect", { x, y: T, width: bw, height: H - B - T, fill: "transparent" });
+    const t = new Date(d.minute).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    hit.addEventListener("mousemove", ev => showTip(ev, `<b>${t}</b><br>${d.episodes} episodi`));
+    hit.addEventListener("mouseleave", hideTip);
+    if ((n - 1 - i) % 5 === 0) add(s, "text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle" }, t);
+  });
+  box.replaceChildren(s);
+}
+
+// ---------------------------------------------------------------- campaigns
+let selected = null, campaigns = [];
+async function refreshCampaigns() {
+  try { campaigns = await api("/campaigns"); } catch { return; }
+  const f = $("camp-filter").value.trim().toLowerCase();
+  const rows = campaigns.filter(c => !f || (c.name + " " + c.id).toLowerCase().includes(f));
+  const rate = campaigns.reduce((a, c) => a + (c.episodes_per_min || 0), 0);
+  $("h-rate").textContent = nf(rate, 1);
+  $("camp-sub").textContent = `${campaigns.length} in totale`;
+  const html = rows.map(c => {
+    const j = c.jobs, done = j.done + j.failed + j.cancelled, live = j.queued + j.running > 0;
+    return `<tr data-id="${esc(c.id)}" class="${c.id === selected ? "sel" : ""}">
+      <td><div style="font-weight:${live ? 650 : 400}">${esc(c.name)}</div><div class="muted small">${esc(c.id)}</div></td>
+      <td><div class="bar"><i style="width:${c.progress_pct}%; background:${live ? "var(--accent)" : "var(--ink3)"}"></i></div></td>
+      <td class="r num">${nf(done)} / ${nf(c.total)}${j.failed ? ` <span style="color:var(--bad)">(${j.failed} falliti)</span>` : ""}</td>
+      <td class="r num">${live ? nf(c.episodes_per_min, 1) : "–"}</td>
+      <td class="r num">${c.eta_min == null ? (live ? "…" : "–") : etaText(c.eta_min)}</td>
+      <td class="r num">${pct(c.success_rate)}</td></tr>`;
+  }).join("") || `<tr><td colspan="6" class="empty">Nessuna campagna.</td></tr>`;
+  setRows($("camps"), html);
+}
+// Replace table rows only when they changed, so hover and clicks are not interrupted by the refresh.
+function setRows(tbody, html) { if (tbody._html !== html) { tbody._html = html; tbody.innerHTML = html; } }
+$("camps").onclick = ev => { const tr = ev.target.closest("tr[data-id]"); if (tr) select(tr.dataset.id); };
+$("find").onsubmit = async ev => {
+  ev.preventDefault();
+  const id = parseInt($("find-id").value.replace(/\D/g, ""), 10);
+  if (id > 0 && await openRun(id) !== false) $("find-id").value = "";
+};
+$("d-recent").onclick = ev => { const tr = ev.target.closest("tr[data-run]"); if (tr) openRun(+tr.dataset.run); };
+function etaText(min) { if (min < 1) return "< 1 min"; if (min < 60) return nf(min) + " min";
+  return `${Math.floor(min / 60)} h ${nf(min % 60)} min`; }
+$("camp-filter").oninput = refreshCampaigns;
+
+async function select(id) { selected = id; $("detail").style.display = ""; refreshCampaigns(); await refreshDetail();
+  $("detail").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+
+async function refreshDetail() {
+  if (!selected) return;
+  let c, recent;
+  try { [c, recent] = await Promise.all([api(`/campaigns/${encodeURIComponent(selected)}`),
+                                        api(`/campaigns/${encodeURIComponent(selected)}/recent?limit=40`)]); }
+  catch { return; }
+  $("d-name").textContent = c.name; $("d-id").textContent = c.id; $("d-desc").textContent = c.description || "";
+  const j = c.jobs, s = c.summary || {};
+  $("d-kv").innerHTML = [
+    ["Creata", new Date(c.created_at).toLocaleString("it-IT")],
+    ["Job", `${nf(c.total)} (${nf(j.done)} completati, ${nf(j.running)} in esecuzione, ${nf(j.queued)} in coda, ${nf(j.failed)} falliti, ${nf(j.cancelled)} annullati)`],
+    ["Velocità", j.queued + j.running ? `${nf(c.episodes_per_min, 1)} episodi/min, fine stimata ${c.eta_min == null ? "–" : etaText(c.eta_min)}` : "campagna conclusa"],
+    ["Durata media", s.mean_wall_s == null ? "–" : `${nf(s.mean_wall_s, 1)} s per episodio`],
+  ].map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  drawOutcomes(s);
+  $("d-retry").disabled = !j.failed; $("d-cancel").disabled = !j.queued;
+  setRows($("d-recent"), recent.map(r => `<tr data-run="${r.run_id}">
+    <td class="num">${new Date(r.created_at).toLocaleTimeString("it-IT")}</td><td class="r num">${r.seed}</td>
+    <td>${esc(r.map)}${r.num_shuttles ? ` · ${r.num_shuttles} shuttle` : ""}</td><td class="r num">${nf(r.traffic_density, 2)}</td>
+    <td class="r num">${nf(r.accident_prob, 2)}</td><td class="r num">${r.passengers}</td>
+    <td><span class="tag"><span class="sw" style="background:${color(r.outcome)}"></span>${OUT_LABEL[r.outcome] || esc(r.outcome)}</span></td>
+    <td class="r num">${nf(100 * r.route_completion)}%</td><td class="r num">${nf(r.wall_time_s, 1)} s</td></tr>`).join("")
+    || `<tr><td colspan="9" class="empty">Ancora nessun episodio.</td></tr>`);
+}
+
+function drawOutcomes(s) {
+  const box = $("d-outcomes");
+  if (!s || !s.episodes) { box.innerHTML = `<div class="empty">Ancora nessun episodio.</div>`; return; }
+  const parts = [["success", s.success_rate], ["collision", s.collision_rate], ["out_of_road", s.out_of_road_rate],
+                 ["timeout", s.timeout_rate]].map(([o, r]) => [o, r || 0]);
+  const rest = Math.max(0, 100 - parts.reduce((a, p) => a + p[1], 0)); if (rest > 0.05) parts.push(["other", rest]);
+  const W = 600, H = 34, sv = svg(W, H); let x = 0;
+  for (const [o, r] of parts) { if (r <= 0) continue; const w = W * r / 100;
+    const rect = add(sv, "rect", { x: x + 1, y: 0, width: Math.max(w - 2, 1), height: H, rx: 4, fill: color(o) });
+    rect.addEventListener("mousemove", ev => showTip(ev, `<b>${OUT_LABEL[o]}</b><br>${nf(r, 1)}% di ${nf(s.episodes)} episodi`));
+    rect.addEventListener("mouseleave", hideTip);
+    if (w > 46) add(sv, "text", { x: x + w / 2, y: H / 2 + 4, "text-anchor": "middle", style: "fill:#fff;font-weight:600;font-size:12px" }, nf(r, 1) + "%");
+    x += w; }
+  box.replaceChildren(sv);
+  const lg = document.createElement("div"); lg.className = "legend";
+  lg.innerHTML = parts.map(([o, r]) => `<span><span class="sw" style="background:${color(o)}"></span>${OUT_LABEL[o]} <b class="num" style="margin-left:5px">${nf(r, 1)}%</b></span>`).join("")
+    + `<span class="muted">${nf(s.episodes)} episodi${s.errors ? `, ${s.errors} errori` : ""}</span>`;
+  box.appendChild(lg);
+}
+
+$("d-cancel").onclick = async () => { if (!await ask("Annullare i job ancora in coda? Gli episodi in corso finiscono normalmente.", "Annulla i job")) return;
+  try { const r = await api(`/campaigns/${encodeURIComponent(selected)}/cancel`, { method: "POST" }); notify(`${r.cancelled} job annullati.`); } catch (e) { notify(e.message); }
+  refreshDetail(); refreshCampaigns(); };
+$("d-retry").onclick = async () => {
+  try { const r = await api(`/campaigns/${encodeURIComponent(selected)}/retry-failed`, { method: "POST" }); notify(`${r.requeued} job rimessi in coda.`); } catch (e) { notify(e.message); }
+  refreshDetail(); refreshCampaigns(); };
+
+// ---------------------------------------------------------------- episode viewer
+let run = null, cursor = null, playTimer = null, selShuttle = 0;
+// Trajectory colour of each shuttle (identity; outcomes keep their own colours on the end markers).
+const SHUTTLE_COLORS = ["#4c3fc8", "#c0398f", "#0e7c86", "#8a6d00", "#5b6573", "#9b2c2c"];
+const fleetRun = () => (run?.shuttles?.length || 0) > 1;
+const seriesOf = k => run.telemetry.filter(p => (p.shuttle ?? 0) === k);
+const eventsOf = k => run.events.filter(e => (e.shuttle ?? 0) === k);
+async function openRun(id) {
+  try { run = await api(`/runs/${id}`); }
+  catch (e) { notify(/not found/.test(e.message) ? `L'episodio #${id} non esiste.` : e.message); return false; }
+  stopPlay(); cursor = null; selShuttle = 0;
+  $("episode").style.display = "";
+  $("e-title").textContent = `#${run.id}`;
+  $("e-sub").innerHTML = `seed ${run.seed} · mappa ${esc(run.map)} · <span class="sw" style="background:${color(run.outcome)};vertical-align:-1px"></span>${OUT_LABEL[run.outcome] || esc(run.outcome)}`;
+  const kv = [["Esito", OUT_LABEL[run.outcome] || run.outcome], ["Percorso completato", nf(100 * run.route_completion) + "%"],
+    ["Durata simulata", nf(run.sim_time_s, 1) + " s"], ["Durata reale", nf(run.wall_time_s, 1) + " s"],
+    ["Distanza", nf(run.distance_m) + " m"], ["Velocità max / media", `${nf(run.max_speed_kmh, 1)} / ${nf(run.mean_speed_kmh, 1)} km/h`],
+    ["Decelerazione max", nf(run.max_decel_mps2, 1) + " m/s²"], ["Distanza minima", run.min_dist_m == null ? "–" : nf(run.min_dist_m, 1) + " m"],
+    ["Traffico / incidenti", `${nf(run.traffic_density, 2)} / ${nf(run.accident_prob, 2)}`], ["Passeggeri (massa)", `${run.passengers} (${nf(run.ego_mass_kg)} kg)`],
+    ["Politica / profilo", `${run.policy} / ${run.profile}`], ["Worker", run.worker_id || "–"]];
+  if (run.shuttles?.length) kv.push(["Disposizione", run.fleet_layout === "spread" ? "partenze e destinazioni diverse" : "in colonna"]);
+  run._kv = kv;
+  refreshReplay();
+  drawRun();
+  $("episode").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+async function refreshReplay(text) {
+  let st = { available: false, start_with: "" };
+  try { st = await api("/replay"); } catch {}
+  $("e-3d").disabled = !st.available;
+  $("e-3d-msg").innerHTML = text ? esc(text) : st.available
+    ? "La finestra 3D si apre sul PC dove gira il servizio replay (stessa fisica dei worker, rallentatore prima dell'incidente)."
+    : `Servizio 3D non attivo: avvialo con <code>${esc(st.start_with)}</code>`;
+}
+function selectShuttle(k) { stopPlay(); cursor = null; selShuttle = k; drawRun(); }
+$("e-3d").onclick = async () => {
+  const sh = fleetRun() ? selShuttle : null;
+  try { await api(`/runs/${run.id}/replay` + (sh !== null ? `?shuttle=${sh}` : ""), { method: "POST" });
+        refreshReplay(`Episodio #${run.id}${sh !== null ? `, shuttle ${sh},` : ""} inviato al servizio 3D: la finestra si apre tra qualche secondo.`); }
+  catch (e) { refreshReplay(); notify(e.message); } };
+$("e-close").onclick = () => { stopPlay(); $("episode").style.display = "none"; run = null; };
+
+const SHUTTLE_FIELDS = new Set(["Esito", "Percorso completato", "Distanza", "Velocità max / media",
+                                 "Decelerazione max", "Distanza minima"]);  // per shuttle: in the table
+function drawKv() {
+  const fleet = fleetRun();
+  // in a fleet episode the run row describes shuttle 0 only: per-shuttle values go to the table below
+  const kv = fleet ? run._kv.filter(([k]) => !SHUTTLE_FIELDS.has(k)) : run._kv;
+  $("e-kv").innerHTML = kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  $("e-fleet").style.display = fleet ? "" : "none";
+  if (!fleet) return;
+  $("e-fleet-rows").innerHTML = run.shuttles.map(x => `<tr data-k="${x.shuttle}" class="${x.shuttle === selShuttle ? "sel" : ""}">
+    <td><span class="sw" style="background:${SHUTTLE_COLORS[x.shuttle % SHUTTLE_COLORS.length]}"></span>${x.shuttle}</td>
+    <td><span class="sw" style="background:${color(x.outcome)}"></span>${esc(OUT_LABEL[x.outcome] || x.outcome)}</td>
+    <td class="r num">${nf(100 * x.route_completion)}%</td><td class="r num">${nf(x.distance_m)} m</td>
+    <td class="r num">${nf(x.max_speed_kmh, 1)} / ${nf(x.mean_speed_kmh, 1)} km/h</td>
+    <td>${x.crash_with === "shuttle" ? "un altro shuttle" : x.crash_with === "traffic" ? "traffico" : "–"}</td></tr>`).join("");
+}
+$("e-fleet-rows").onclick = ev => { const tr = ev.target.closest("tr"); if (!tr) return;
+  selectShuttle(+tr.dataset.k); };
+
+function drawRun() {
+  drawKv();
+  $("e-3d").textContent = fleetRun() ? `Rivedi in 3D (shuttle ${selShuttle})` : "Rivedi in 3D";
+  if (!run.telemetry.length) { for (const b of ["e-map", "e-speed", "e-dist"]) $(b).innerHTML = `<div class="empty">Telemetria non registrata.</div>`; return; }
+  drawMap(run.telemetry);
+  const tel = seriesOf(selShuttle);
+  if (!tel.length) { for (const b of ["e-speed", "e-dist"]) $(b).innerHTML =
+    `<div class="empty">Telemetria registrata solo per lo shuttle 0 (episodio eseguito prima della versione 0.6 del worker).</div>`; return; }
+  drawSeries("e-speed", tel, "speed_kmh", " km/h", 1); drawSeries("e-dist", tel, "min_dist_m", " m", 1);
+}
+
+function drawMap(tel) {
+  const box = $("e-map"), W = Math.max(box.clientWidth, 280), H = 330, P = 16;
+  const xs = tel.map(p => p.x), ys = tel.map(p => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const k = Math.min((W - 2 * P) / Math.max(x1 - x0, 1), (H - 2 * P) / Math.max(y1 - y0, 1));
+  const ox = (W - k * (x1 - x0)) / 2, oy = (H - k * (y1 - y0)) / 2;
+  const X = x => ox + k * (x - x0), Y = y => H - (oy + k * (y - y0)); // MetaDrive y up -> SVG y down
+  const s = svg(W, H);
+  add(s, "rect", { x: 0, y: 0, width: W, height: H, rx: 8, fill: "#f7f8fa" });
+  const ids = [...new Set(tel.map(p => p.shuttle ?? 0))].sort((a, b) => a - b);
+  const fleet = fleetRun(), order = [...ids.filter(k => k !== selShuttle), ...ids.filter(k => k === selShuttle)]; // selected on top
+  const lineColor = k => fleet ? SHUTTLE_COLORS[k % SHUTTLE_COLORS.length] : cssVar("--accent");
+  const outcomeOf = k => fleet ? run.shuttles.find(x => x.shuttle === k)?.outcome : run.outcome;
+  const labels = [];  // start labels already placed: stack a label above any it would overlap
+  for (const k of order) {
+    const pts = tel.filter(p => (p.shuttle ?? 0) === k), on = !fleet || k === selShuttle;
+    const path = pts.map(p => `${X(p.x)},${Y(p.y)}`).join(" ");
+    add(s, "polyline", { points: path, fill: "none", stroke: cssVar("--line"), "stroke-width": on ? 9 : 6, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    add(s, "polyline", { points: path, fill: "none", stroke: lineColor(k), "stroke-width": on ? 2.5 : 1.5, opacity: on ? 1 : 0.6, "stroke-linejoin": "round" });
+    const a = pts[0], b = pts[pts.length - 1];
+    add(s, "circle", { cx: X(a.x), cy: Y(a.y), r: 5, fill: "#fff", stroke: lineColor(k), "stroke-width": 2 });
+    let lx = X(a.x) + 8, ly = Y(a.y) - 7;
+    while (labels.some(([x, y]) => Math.abs(x - lx) < 12 && Math.abs(y - ly) < 12)) ly -= 12;
+    labels.push([lx, ly]);
+    add(s, "text", { x: lx, y: ly, style: "fill:" + cssVar("--ink") + (on && fleet ? ";font-weight:600" : "") }, fleet ? `${k}` : "partenza");
+    add(s, "circle", { cx: X(b.x), cy: Y(b.y), r: on ? 7 : 5, fill: color(outcomeOf(k)), stroke: "#fff", "stroke-width": 2 });
+  }
+  for (const e of run.events) {
+    const m = add(s, "rect", { x: X(e.x) - 5, y: Y(e.y) - 5, width: 10, height: 10, transform: `rotate(45 ${X(e.x)} ${Y(e.y)})`,
+                              fill: e.kind.startsWith("crash") ? color("collision") : color("timeout"), stroke: "#fff", "stroke-width": 2 });
+    m.addEventListener("mousemove", ev => showTip(ev, `<b>${fleet ? `shuttle ${e.shuttle ?? 0}: ` : ""}${EVENT_LABEL[e.kind] || esc(e.kind)}</b><br>t = ${nf(e.t, 1)} s · ${nf(e.speed_kmh, 1)} km/h`));
+    m.addEventListener("mouseleave", hideTip);
+  }
+  if (fleet) {  // legend: identity never by colour alone (start labels carry the number too)
+    let lx = P, ly = P;
+    for (const k of ids) { if (lx + 72 > W - P) { lx = P; ly += 16; }  // wrap to a new row
+      add(s, "line", { x1: lx, x2: lx + 14, y1: ly, y2: ly, stroke: lineColor(k), "stroke-width": 3 });
+      add(s, "text", { x: lx + 18, y: ly + 4, style: "fill:" + cssVar("--ink2") }, `shuttle ${k}`); lx += 78; }
+  }
+  const dots = Object.fromEntries(ids.map(k => [k, add(s, "circle", { r: k === selShuttle || !fleet ? 6 : 4.5,
+    fill: fleet ? lineColor(k) : cssVar("--ink"), stroke: "#fff", "stroke-width": 2, visibility: "hidden" })]));
+  // 10 m scale bar
+  const sb = 10 * k; if (sb > 12) { add(s, "line", { x1: W - P - sb, x2: W - P, y1: H - P, y2: H - P, stroke: cssVar("--ink2"), "stroke-width": 2 });
+    add(s, "text", { x: W - P - sb / 2, y: H - P - 5, "text-anchor": "middle" }, "10 m"); }
+  box.replaceChildren(s);
+  box._dots = dots; box._X = X; box._Y = Y;
+}
+
+function drawSeries(boxId, tel, key, unit, digits) {
+  const box = $(boxId), W = Math.max(box.clientWidth, 280), H = 140, L = 38, B = 20, T = 6;
+  const pts = tel.filter(p => p[key] != null);
+  if (!pts.length) { box.innerHTML = `<div class="empty">Nessun veicolo nel raggio.</div>`; return; }
+  const ts = niceScale(tel[tel.length - 1].t || 1, 5), vs = niceScale(Math.max(...pts.map(p => p[key]), 1), 3);
+  const tmax = ts.max, vmax = vs.max;
+  const X = t => L + (W - L - 4) * t / tmax, Y = v => T + (H - B - T) * (1 - v / vmax);
+  const s = svg(W, H);
+  for (let i = 0; i <= vs.n; i++) { const y = Y(i * vs.step);
+    add(s, "line", { x1: L, x2: W, y1: y, y2: y, stroke: cssVar("--grid") });
+    add(s, "text", { x: L - 6, y: y + 4, "text-anchor": "end" }, nf(i * vs.step, vs.digits)); }
+  for (let i = 0; i <= ts.n; i++) add(s, "text", { x: X(i * ts.step), y: H - 4, "text-anchor": "middle" }, nf(i * ts.step, ts.digits) + " s");
+  for (const e of eventsOf(selShuttle)) add(s, "line", { x1: X(e.t), x2: X(e.t), y1: T, y2: H - B, stroke: e.kind.startsWith("crash") ? color("collision") : color("timeout"), "stroke-dasharray": "3 3" });
+  const stroke = fleetRun() ? SHUTTLE_COLORS[selShuttle % SHUTTLE_COLORS.length] : cssVar("--accent");
+  add(s, "polyline", { points: pts.map(p => `${X(p.t)},${Y(p[key])}`).join(" "), fill: "none", stroke, "stroke-width": 2, "stroke-linejoin": "round" });
+  const cur = add(s, "line", { y1: T, y2: H - B, stroke: cssVar("--ink"), visibility: "hidden" });
+  const hit = add(s, "rect", { x: L, y: T, width: W - L, height: H - B - T, fill: "transparent" });
+  hit.addEventListener("mousemove", ev => { const r = s.getBoundingClientRect(), t = (ev.clientX - r.left) * W / r.width;
+    const i = nearest(tel, (t - L) / (W - L - 4) * tmax); setCursor(tel[i].t);
+    const p = tel[i]; showTip(ev, `t = ${nf(p.t, 1)} s<br>${p[key] == null ? "–" : nf(p[key], digits) + unit}`); });
+  hit.addEventListener("mouseleave", () => { hideTip(); if (!playTimer) setCursor(null); });
+  box.replaceChildren(s); box._cur = cur; box._X = X; box._tend = tel[tel.length - 1].t;
+}
+function nearest(tel, t) { let lo = 0, hi = tel.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (tel[m].t < t) lo = m + 1; else hi = m; } return lo; }
+
+function setCursor(t) {  // simulated time shown by the cursor (null = hidden)
+  cursor = t; const m = $("e-map");
+  for (const id of ["e-speed", "e-dist"]) { const b = $(id); if (!b._cur) continue;
+    if (t == null || t > b._tend + 0.01) b._cur.setAttribute("visibility", "hidden");
+    else { const x = b._X(t); b._cur.setAttribute("x1", x); b._cur.setAttribute("x2", x); b._cur.setAttribute("visibility", "visible"); } }
+  for (const [k, dot] of Object.entries(m._dots || {})) {
+    const pts = seriesOf(+k);
+    if (t == null || !pts.length || t > pts[pts.length - 1].t + 0.01) { dot.setAttribute("visibility", "hidden"); continue; } // not started / finished
+    const p = pts[nearest(pts, t)];
+    dot.setAttribute("cx", m._X(p.x)); dot.setAttribute("cy", m._Y(p.y)); dot.setAttribute("visibility", "visible");
+  }
+}
+function stopPlay() { clearInterval(playTimer); playTimer = null; $("e-play").textContent = "▶ Riproduci"; }
+$("e-play").onclick = () => {
+  if (playTimer) { stopPlay(); return; }
+  // clock: sample times of the shuttle that drives longest, so every shuttle is played to its end
+  const ids = [...new Set((run?.telemetry || []).map(p => p.shuttle ?? 0))];
+  const times = ids.map(seriesOf).reduce((a, b) => (b.length > a.length ? b : a), []).map(p => p.t);
+  if (!times.length) return;
+  let i = cursor == null ? 0 : nearest(times.map(t => ({ t })), cursor);
+  if (i >= times.length - 1) i = 0;
+  const dt = (times[1] - times[0]) || 0.5, speedup = 4; // 4x real time
+  $("e-play").textContent = "❚❚ Pausa";
+  playTimer = setInterval(() => { setCursor(times[i]); if (++i >= times.length) stopPlay(); }, 1000 * dt / speedup);
+};
+
+// ---------------------------------------------------------------- in-page dialogs
+// Not the browser's native confirm/alert boxes: embedded browsers may suppress them and answer "cancel".
+function dialog(text, okLabel, cancel) {
+  return new Promise(res => {
+    $("dlg-text").textContent = text; $("dlg-yes").textContent = okLabel; $("dlg-no").style.display = cancel ? "" : "none";
+    $("dlg").classList.add("on"); $("dlg-yes").focus();
+    const done = v => { $("dlg").classList.remove("on"); document.removeEventListener("keydown", key); res(v); };
+    const key = e => { if (e.key === "Escape") done(false); else if (e.key === "Enter") { e.preventDefault(); done(true); } };
+    $("dlg-yes").onclick = () => done(true); $("dlg-no").onclick = () => done(false);
+    document.addEventListener("keydown", key);
+  });
+}
+const ask = (text, okLabel = "Conferma") => dialog(text, okLabel, true);
+const notify = text => dialog(text, "OK", false);
+
+// ---------------------------------------------------------------- new campaign
+let mode = "grid", templates = [];
+function setMode(m) { mode = m; $("tab-grid").classList.toggle("on", m === "grid"); $("tab-json").classList.toggle("on", m === "json");
+  $("grid-form").style.display = m === "grid" ? "" : "none"; $("json-form").style.display = m === "json" ? "" : "none";
+  if (m === "json" && !$("f-json").value.trim()) { try { $("f-json").value = JSON.stringify(gridGenerator(), null, 2); } catch {} } }
+$("tab-grid").onclick = () => setMode("grid"); $("tab-json").onclick = () => setMode("json");
+
+function list(id, conv) { return $(id).value.split(",").map(v => v.trim()).filter(Boolean).map(conv); }
+function mapValue(v) { return /^\d+$/.test(v) ? +v : v.toUpperCase(); }
+function gridGenerator() {
+  const vals = { map: list("g-map", mapValue), traffic_density: list("g-traffic", Number), accident_prob: list("g-accident", Number),
+                 passengers: list("g-pass", v => parseInt(v, 10)) };
+  const params = {}, fixed = { policy: $("g-policy").value, profile: $("g-profile").value, horizon: +$("g-horizon").value };
+  if ($("g-shuttles").value) {
+    fixed.num_shuttles = +$("g-shuttles").value;
+    const lay = $("g-layout").value;
+    if (lay === "both") params.fleet_layout = ["convoy", "spread"]; else if (lay !== "convoy") fixed.fleet_layout = lay;
+  }
+  for (const [k, v] of Object.entries(vals)) { if (v.some(x => typeof x === "number" && isNaN(x))) throw new Error(`valore non numerico in "${k}"`);
+    if (v.length > 1) params[k] = v; else if (v.length === 1) fixed[k] = v[0]; }
+  return { type: "grid", seeds: { start: +$("g-seed").value, count: +$("g-count").value }, params, fixed };
+}
+$("g-shuttles").onchange = () => { $("g-layout").disabled = !$("g-shuttles").value; };
+function generator() { if (mode === "grid") return gridGenerator();
+  try { return JSON.parse($("f-json").value); } catch (e) { throw new Error("JSON non valido: " + e.message); } }
+function msg(text, cls = "") { const m = $("f-msg"); m.textContent = text; m.className = "msg " + cls; }
+
+$("btn-preview").onclick = async () => {
+  try { const g = generator(); const r = await api("/campaigns/preview", { method: "POST", body: JSON.stringify(g) });
+    msg(`${nf(r.jobs)} episodi`, "ok"); } catch (e) { msg(e.message, "err"); } };
+$("btn-launch").onclick = async () => {
+  const name = $("f-name").value.trim(); if (!name) { msg("Indica un nome per la campagna.", "err"); return; }
+  try { const g = generator(); const p = await api("/campaigns/preview", { method: "POST", body: JSON.stringify(g) });
+    if (!await ask(`Avviare "${name}" con ${nf(p.jobs)} episodi?`, "Avvia")) return;
+    const tpl = templates.find(t => t.file === $("f-template").value);
+    const r = await api("/campaigns", { method: "POST", body: JSON.stringify({ name, generator: g, description: tpl?.description || null }) });
+    msg(`Campagna avviata: ${nf(r.jobs)} episodi in coda.`, "ok"); await refreshCampaigns(); select(r.id);
+  } catch (e) { msg(e.message, "err"); } };
+
+async function loadTemplates() {
+  try { templates = await api("/templates"); } catch { return; }
+  $("f-template").innerHTML = `<option value="">—</option>` + templates.map(t => `<option value="${esc(t.file)}">${esc(t.file.replace(/\.json$/, ""))} · ${esc(t.name)}</option>`).join("");
+}
+$("f-template").onchange = () => { const t = templates.find(t => t.file === $("f-template").value); if (!t) return;
+  $("f-name").value = t.name + " (dashboard)"; setMode("json"); $("f-json").value = JSON.stringify(t.generator, null, 2);
+  $("btn-preview").click(); };
+
+// ---------------------------------------------------------------- loop
+async function tick() { await Promise.all([refreshPool(), refreshCampaigns()]); await refreshDetail(); }
+tick(); refreshThroughput(); loadTemplates();
+setInterval(tick, 2000); setInterval(refreshThroughput, 10000);
+addEventListener("resize", () => { refreshThroughput(); if (run) drawRun(); });
+</script>
+<div id="dlg" role="dialog" aria-modal="true"><div class="box"><p id="dlg-text"></p>
+  <div class="row"><button id="dlg-no">Annulla</button><button id="dlg-yes" class="primary">OK</button></div></div></div>
+</body>
+</html>

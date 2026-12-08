@@ -12,19 +12,82 @@ import os
 from typing import Any, Dict, Iterable, Optional
 
 import psycopg
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 DEFAULT_URL = "postgresql://iseauto:iseauto@localhost:5432/iseauto"
 
-TELEMETRY_COLUMNS = ("step", "t", "x", "y", "heading", "speed_kmh", "steering", "throttle_brake", "min_dist_m")
+TELEMETRY_COLUMNS = ("step", "t", "x", "y", "heading", "speed_kmh", "steering", "throttle_brake", "min_dist_m",
+                     "shuttle")
 
 
 def database_url(url: Optional[str] = None) -> str:
     return url or os.environ.get("DATABASE_URL", DEFAULT_URL)
 
 
-def connect(url: Optional[str] = None) -> psycopg.Connection:
-    return psycopg.connect(database_url(url))
+def connect(url: Optional[str] = None, application_name: Optional[str] = None) -> psycopg.Connection:
+    kwargs = {"application_name": application_name} if application_name else {}
+    return psycopg.connect(database_url(url), **kwargs)
+
+
+# ----------------------------------------------------------------------------- active workers
+# The dashboard limits how many of the running workers take jobs (settings.active_workers), so the
+# degree of parallelism can be changed live without access to Docker. A worker may take jobs only
+# while it holds one of the slots 0..limit-1, a session-level advisory lock: a slot is freed when the
+# worker gives it back or when its connection closes (worker stopped or crashed).
+# Workers name their connection WORKER_APP_PREFIX + worker id, so they are visible in pg_stat_activity.
+
+WORKER_APP_PREFIX = "iseauto-worker "
+SLOT_LOCK_CLASS = 7331  # first key of the slots' advisory locks (second key = slot number)
+
+
+def _scalar(conn: psycopg.Connection, sql: str, args=()) -> Any:
+    """First column of the first row (or None), whatever the connection's row factory."""
+    with conn.cursor(row_factory=tuple_row) as cur:
+        row = cur.execute(sql, args).fetchone()
+    return None if row is None else row[0]
+
+
+def active_workers(conn: psycopg.Connection) -> Optional[int]:
+    """Configured limit of active workers; None = no limit."""
+    value = _scalar(conn, "SELECT value FROM settings WHERE key = 'active_workers'")
+    return None if value is None else int(value)
+
+
+def set_active_workers(conn: psycopg.Connection, limit: Optional[int]) -> None:
+    if limit is None:
+        conn.execute("DELETE FROM settings WHERE key = 'active_workers'")
+    else:
+        conn.execute("""INSERT INTO settings (key, value) VALUES ('active_workers', %s)
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
+                     (Jsonb(int(limit)),))
+
+
+def try_slot(conn: psycopg.Connection, slot: int) -> bool:
+    return bool(_scalar(conn, "SELECT pg_try_advisory_lock(%s, %s)", (SLOT_LOCK_CLASS, slot)))
+
+
+def release_slot(conn: psycopg.Connection, slot: int) -> None:
+    conn.execute("SELECT pg_advisory_unlock(%s, %s)", (SLOT_LOCK_CLASS, slot))
+
+
+# ----------------------------------------------------------------------------- 3D replay requests
+# The dashboard asks for a 3D replay with a NOTIFY on REPLAY_CHANNEL (payload: run id); the replay service
+# (python -m iseauto_sim.replay --serve, on the desktop machine) LISTENs and names its connection
+# REPLAY_APP, so the dashboard can tell whether anyone is listening. Nothing is stored: a request made
+# while no replay service runs is refused, not queued.
+
+REPLAY_APP = "iseauto-replay"
+REPLAY_CHANNEL = "iseauto_replay"
+
+
+def replay_available(conn: psycopg.Connection) -> bool:
+    return bool(_scalar(conn, "SELECT count(*) FROM pg_stat_activity WHERE application_name = %s", (REPLAY_APP,)))
+
+
+def request_replay(conn: psycopg.Connection, run_id: int, shuttle: Optional[int] = None) -> None:
+    """Delivered when the transaction commits. Payload "run_id" or, for a fleet episode, "run_id:shuttle"."""
+    conn.execute("SELECT pg_notify(%s, %s)", (REPLAY_CHANNEL, str(run_id) if shuttle is None else f"{run_id}:{shuttle}"))
 
 
 def ensure_campaign(conn: psycopg.Connection, campaign_id: str, name: Optional[str] = None,
@@ -156,9 +219,10 @@ def _insert_run(conn: psycopg.Connection, result: Dict[str, Any], worker_id: Opt
     if events:
         with conn.cursor() as cur:
             cur.executemany(
-                """INSERT INTO events (run_id, step, t, kind, x, y, speed_kmh)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                [(run_id, e["step"], e["t"], e["kind"], e["x"], e["y"], e["speed_kmh"]) for e in events],
+                """INSERT INTO events (run_id, step, t, kind, x, y, speed_kmh, shuttle)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                [(run_id, e["step"], e["t"], e["kind"], e["x"], e["y"], e["speed_kmh"], e.get("shuttle", 0))
+                 for e in events],
             )
     _copy_telemetry(conn, run_id, result.get("telemetry") or [])
 
@@ -182,4 +246,4 @@ def _copy_telemetry(conn: psycopg.Connection, run_id: int, samples: Iterable[Dic
     cols = ", ".join(("run_id",) + TELEMETRY_COLUMNS)
     with conn.cursor() as cur, cur.copy(f"COPY telemetry ({cols}) FROM STDIN") as copy:
         for s in samples:
-            copy.write_row((run_id,) + tuple(s[c] for c in TELEMETRY_COLUMNS))
+            copy.write_row((run_id,) + tuple(s.get(c, 0) if c == "shuttle" else s[c] for c in TELEMETRY_COLUMNS))

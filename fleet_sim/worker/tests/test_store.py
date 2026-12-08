@@ -139,6 +139,16 @@ def test_multi_shuttle_result_writes_shuttle_runs(conn):
     assert rows == [(0, "collision", "shuttle"), (1, "success", None)]
 
 
+def test_series_of_every_shuttle(conn):
+    r = _result(num_shuttles=2)
+    r["telemetry"] += [dict(p, shuttle=1, y=3.0) for p in r["telemetry"]]
+    r["events"] += [dict(r["events"][0], shuttle=1)]  # same step and kind, other shuttle
+    run_id = store.insert_result(conn, r)
+    assert conn.execute("SELECT shuttle, count(*) FROM telemetry WHERE run_id = %s GROUP BY 1 ORDER BY 1",
+                        (run_id,)).fetchall() == [(0, 24), (1, 24)]
+    assert conn.execute("SELECT shuttle FROM events WHERE run_id = %s ORDER BY 1", (run_id,)).fetchall() == [(0,), (1,)]
+
+
 def test_single_shuttle_job_has_no_num_shuttles(conn):
     r = _result()
     run_id = store.insert_result(conn, r)

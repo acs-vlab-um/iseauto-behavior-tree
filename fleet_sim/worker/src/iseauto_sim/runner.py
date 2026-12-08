@@ -23,7 +23,7 @@ from iseauto_sim.vehicle import ISEAUTO_MODEL, IseAutoVehicle, mass_for_passenge
 
 register()  # make vehicle_model="iseauto" available to MetaDrive
 
-WORKER_VERSION = "0.3.0"  # 0.2.0: passenger mass reaches the physics; 0.3.0: multi-shuttle jobs
+WORKER_VERSION = "0.6.0"  # 0.3.0: multi-shuttle jobs; 0.5.0: fleet_layout "spread"; 0.6.0: series of every shuttle
 
 
 def _worker_info() -> dict:
@@ -37,22 +37,31 @@ def _worker_info() -> dict:
     }
 
 
+def render_config(render: bool) -> dict:
+    """Window settings for the 3D replay (display only, the physics is the same)."""
+    return dict(window_size=(1100, 680)) if render else {}
+
+
 class EpisodeRunner:
-    def __init__(self) -> None:
+    """Runs jobs headless. ``render=True`` opens MetaDrive's 3D window (see ``iseauto_sim.replay``) and
+    ``on_step(env, step, t)`` is called after every env step; neither changes the simulated episode."""
+
+    def __init__(self, render: bool = False, on_step=None) -> None:
+        self.render, self.on_step = render, on_step
         self._env = None
         self._info = _worker_info()
         self.envs_built = 0
 
     # ------------------------------------------------------------------ env
-    def _build_env(self, spec: JobSpec):
+    def _build_env(self, spec: JobSpec, agent_configs=None):
         if spec.num_shuttles is not None:
             from iseauto_sim import fleet
-            return fleet.build_env(spec)
+            return fleet.build_env(spec, self.render, agent_configs)
         from metadrive.envs.metadrive_env import MetaDriveEnv
         from iseauto_sim.policy import POLICY_CLASSES
 
         return MetaDriveEnv(dict(
-            use_render=False,
+            use_render=self.render,
             map=spec.map,
             traffic_density=spec.traffic_density,
             accident_prob=spec.accident_prob,
@@ -62,12 +71,13 @@ class EpisodeRunner:
             agent_policy=POLICY_CLASSES[spec.policy],
             vehicle_config=dict(vehicle_model=ISEAUTO_MODEL, mass=mass_for_passengers(spec.passengers)),
             log_level=50,
+            **render_config(self.render),
             **PROFILES[spec.profile],
         ))
 
-    def _fresh_env(self, spec: JobSpec):
+    def _fresh_env(self, spec: JobSpec, agent_configs=None):
         self.close()
-        self._env = self._build_env(spec)
+        self._env = self._build_env(spec, agent_configs)
         self.envs_built += 1
         return self._env
 
@@ -124,6 +134,8 @@ class EpisodeRunner:
             _, _, terminated, truncated, info = env.step(policy.act(ego.name))
             steps += 1
             t = steps * dt
+            if self.on_step:
+                self.on_step(env, steps, t)
             pos, speed = ego.position, ego.speed
 
             distance += math.dist(pos, prev_pos)
