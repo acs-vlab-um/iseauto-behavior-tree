@@ -141,17 +141,17 @@ Scelti automaticamente come gli episodi più vicini alla mediana sulle metriche 
 
 ## 8. Più shuttle nella stessa scena
 
-100 scenari della baseline (seed 10-109) con 1, 3, 5 shuttle in colonna (ambiente multi-agente di MetaDrive; la condizione con 1 shuttle usa lo stesso ambiente).
+Scenari della baseline (5 blocchi, traffico 0,14) con 1 shuttle (300 seed, 10-309), 3 shuttle (100 seed, 10-109), 5 shuttle (300 seed, 10-309) in colonna (ambiente multi-agente di MetaDrive; la condizione con 1 shuttle usa lo stesso ambiente).
 
 ### Esito di tutti gli shuttle
 
-Gli shuttle dello stesso episodio non sono indipendenti: gli intervalli sono indicativi.
+Gli shuttle dello stesso episodio condividono traffico e mappa, quindi non sono indipendenti: gli intervalli sono bootstrap per episodio (4000 ricampionamenti degli episodi interi).
 
 | flotta | n | successo | collisione | uscita di strada | timeout |
 |---|---|---|---|---|---|
-| 1 shuttle | 100 | 44.0% [34.7, 53.8] | 45.0% [35.6, 54.8] | 10.0% [5.5, 17.4] | 1.0% [0.2, 5.4] |
-| 3 shuttle | 300 | 51.3% [45.7, 56.9] | 36.7% [31.4, 42.3] | 11.0% [7.9, 15.0] | 1.0% [0.3, 2.9] |
-| 5 shuttle | 500 | 50.0% [45.6, 54.4] | 37.2% [33.1, 41.5] | 12.6% [10.0, 15.8] | 0.2% [0.0, 1.1] |
+| 1 shuttle | 300 | 47.0% [41.7, 52.7] | 40.0% [34.7, 45.7] | 11.3% [7.7, 15.0] | 1.7% [0.3, 3.3] |
+| 3 shuttle | 300 | 51.3% [44.0, 58.7] | 36.7% [30.3, 43.3] | 11.0% [6.3, 16.3] | 1.0% [0.0, 2.3] |
+| 5 shuttle | 1500 | 46.0% [42.1, 49.9] | 40.9% [37.3, 44.7] | 12.5% [9.4, 15.8] | 0.6% [0.1, 1.3] |
 
 ### Collisioni con un veicolo: con chi
 
@@ -159,17 +159,17 @@ Veicolo più vicino nel passo precedente l'urto.
 
 | flotta | collisioni con veicoli | con un altro shuttle | con il traffico |
 |---|---|---|---|
-| 1 shuttle | 45 | 0 | 45 |
+| 1 shuttle | 120 | 0 | 120 |
 | 3 shuttle | 110 | 18 | 92 |
-| 5 shuttle | 186 | 72 | 114 |
+| 5 shuttle | 614 | 247 | 367 |
 
 ### Episodi in cui tutti gli shuttle arrivano
 
 | flotta | episodi | tutti arrivati |
 |---|---|---|
-| 1 shuttle | 100 | 44.0% [34.7, 53.8] |
+| 1 shuttle | 300 | 47.0% [41.4, 52.6] |
 | 3 shuttle | 100 | 27.0% [19.3, 36.4] |
-| 5 shuttle | 100 | 19.0% [12.5, 27.8] |
+| 5 shuttle | 300 | 15.0% [11.4, 19.5] |
 
 ### Successo per posizione nella colonna
 
@@ -177,43 +177,43 @@ Shuttle 0 è l'ultimo della colonna; quello con l'indice più alto è in testa.
 
 | flotta | shuttle | successo | collisione | urti con un altro shuttle |
 |---|---|---|---|---|
-| 1 shuttle | 0 | 44.0% [34.7, 53.8] | 45% | 0 |
+| 1 shuttle | 0 | 47.0% [41.4, 52.6] | 40% | 0 |
 | 3 shuttle | 0 | 62.0% [52.2, 70.9] | 20% | 3 |
 | 3 shuttle | 1 | 48.0% [38.5, 57.7] | 42% | 8 |
 | 3 shuttle | 2 (testa) | 44.0% [34.7, 53.8] | 48% | 7 |
-| 5 shuttle | 0 | 66.0% [56.3, 74.5] | 17% | 2 |
-| 5 shuttle | 1 | 55.0% [45.2, 64.4] | 32% | 14 |
-| 5 shuttle | 2 | 47.0% [37.5, 56.7] | 43% | 19 |
-| 5 shuttle | 3 | 41.0% [31.9, 50.8] | 48% | 21 |
-| 5 shuttle | 4 (testa) | 41.0% [31.9, 50.8] | 46% | 16 |
+| 5 shuttle | 0 | 66.3% [60.8, 71.4] | 18% | 10 |
+| 5 shuttle | 1 | 53.0% [47.4, 58.6] | 33% | 52 |
+| 5 shuttle | 2 | 36.0% [30.8, 41.6] | 52% | 71 |
+| 5 shuttle | 3 | 38.3% [33.0, 43.9] | 52% | 71 |
+| 5 shuttle | 4 (testa) | 36.3% [31.1, 41.9] | 51% | 43 |
 
 ### Shuttle 0 (stessa partenza in ogni condizione): confronto appaiato
 
 | confronto (McNemar) | coppie | successo solo con A | successo solo con B | p |
 |---|---|---|---|---|
 | 1 vs 3 shuttle | 100 | 10 | 28 | 0.0051 |
-| 1 vs 5 shuttle | 100 | 10 | 32 | 0.000941 |
+| 1 vs 5 shuttle | 300 | 17 | 75 | 7.29e-10 |
 
 
 ### Partenze e destinazioni diverse
 
-Stessi 100 scenari con 3 e 5 shuttle: in colonna (`stress-fleet`) e con partenze e destinazioni diverse (`stress-fleet-spread`). Lo shuttle 0 ha la stessa partenza e la stessa destinazione nelle due disposizioni; gli altri entrano dalle strade laterali.
+Stessi scenari in colonna e con partenze e destinazioni diverse: 3 shuttle su 100 seed, 5 shuttle su 300 seed. Lo shuttle 0 ha la stessa partenza e la stessa destinazione nelle due disposizioni; gli altri entrano dalle strade laterali. Intervalli bootstrap per episodio.
 
 Esito di tutti gli shuttle:
 
 | gruppo | n | successo | collisione | uscita di strada | timeout |
 |---|---|---|---|---|---|
-| 3 shuttle, colonna | 300 | 51.3% [45.7, 56.9] | 36.7% [31.4, 42.3] | 11.0% [7.9, 15.0] | 1.0% [0.3, 2.9] |
-| 3 shuttle, partenze diverse | 300 | 56.3% [50.7, 61.8] | 27.0% [22.3, 32.3] | 13.0% [9.7, 17.3] | 3.7% [2.1, 6.4] |
-| 5 shuttle, colonna | 500 | 50.0% [45.6, 54.4] | 37.2% [33.1, 41.5] | 12.6% [10.0, 15.8] | 0.2% [0.0, 1.1] |
-| 5 shuttle, partenze diverse | 500 | 57.6% [53.2, 61.9] | 28.2% [24.4, 32.3] | 11.4% [8.9, 14.5] | 2.8% [1.7, 4.6] |
+| 3 shuttle, colonna | 300 | 51.3% [43.7, 59.0] | 36.7% [30.0, 43.3] | 11.0% [6.3, 16.3] | 1.0% [0.0, 2.3] |
+| 3 shuttle, partenze diverse | 300 | 56.3% [49.7, 63.0] | 27.0% [21.7, 32.3] | 13.0% [9.7, 16.7] | 3.7% [1.7, 6.0] |
+| 5 shuttle, colonna | 1500 | 46.0% [41.9, 50.1] | 40.9% [37.3, 44.8] | 12.5% [9.4, 15.7] | 0.6% [0.1, 1.3] |
+| 5 shuttle, partenze diverse | 1500 | 57.2% [54.3, 60.0] | 28.0% [25.5, 30.6] | 12.1% [10.3, 13.9] | 2.7% [1.8, 3.9] |
 
 | flotta | disposizione | collisioni con veicoli | con un altro shuttle | episodi con tutti arrivati |
 |---|---|---|---|---|
 | 3 shuttle | colonna | 110 | 18 | 27.0% [19.3, 36.4] |
 | 3 shuttle | partenze diverse | 81 | 13 | 26.0% [18.4, 35.4] |
-| 5 shuttle | colonna | 186 | 72 | 19.0% [12.5, 27.8] |
-| 5 shuttle | partenze diverse | 141 | 21 | 9.0% [4.8, 16.2] |
+| 5 shuttle | colonna | 614 | 247 | 15.0% [11.4, 19.5] |
+| 5 shuttle | partenze diverse | 420 | 80 | 10.3% [7.4, 14.3] |
 
 Shuttle 0, confronto appaiato sugli stessi seed (McNemar esatto):
 
@@ -221,8 +221,8 @@ Shuttle 0, confronto appaiato sugli stessi seed (McNemar esatto):
 |---|---|---|---|---|
 | 3 shuttle: colonna (A) vs partenze diverse (B) | 100 | 23 | 8 | 0.0107 |
 | da solo (A) vs 3 shuttle con partenze diverse (B) | 100 | 11 | 14 | 0.69 |
-| 5 shuttle: colonna (A) vs partenze diverse (B) | 100 | 27 | 10 | 0.00763 |
-| da solo (A) vs 5 shuttle con partenze diverse (B) | 100 | 11 | 16 | 0.442 |
+| 5 shuttle: colonna (A) vs partenze diverse (B) | 300 | 77 | 20 | 4.59e-09 |
+| da solo (A) vs 5 shuttle con partenze diverse (B) | 300 | 32 | 33 | 1 |
 
 ## 9. Scenari generati da LLM e campionamento casuale
 

@@ -79,6 +79,27 @@ def test_campaign_summary_rates(conn):
            FROM v_campaign_summary WHERE campaign_id = %s""", (campaign,)).fetchone()
     assert row[:2] == (4, 1)
     assert [float(x) for x in row[2:]] == [50.0, 25.0, 25.0, 0.0]
+    extra = conn.execute("SELECT shuttle_episodes, all_arrived_rate FROM v_campaign_summary WHERE campaign_id = %s",
+                         (campaign,)).fetchone()
+    assert extra == (4, None)  # single-shuttle campaign: one outcome per episode, no "all arrived"
+
+
+def test_campaign_summary_counts_every_shuttle(conn):
+    """A fleet episode adds one outcome per shuttle, not only shuttle 0's."""
+    campaign = f"c-{uuid.uuid4().hex[:8]}"
+    for seed, outcomes in enumerate([("collision", "success", "success"), ("success", "success", "success")]):
+        r = _result(outcome=outcomes[0], campaign=campaign, seed=seed, num_shuttles=3)
+        r["shuttles"] = [
+            {"shuttle": i, "outcome": o, "outcome_legacy": o, "final_flags": {}, "steps": 100,
+             "route_completion": 1.0, "distance_m": 70.0, "max_speed_kmh": 30.0, "mean_speed_kmh": 20.0,
+             "crash_with": "traffic" if o == "collision" else None}
+            for i, o in enumerate(outcomes)]
+        store.insert_result(conn, r)
+    row = conn.execute(
+        """SELECT episodes, shuttle_episodes, success_rate, collision_rate, all_arrived_rate
+           FROM v_campaign_summary WHERE campaign_id = %s""", (campaign,)).fetchone()
+    assert row[:2] == (2, 6)
+    assert [float(x) for x in row[2:]] == [83.3, 16.7, 50.0]
 
 
 def test_upsert_job_is_idempotent(conn):

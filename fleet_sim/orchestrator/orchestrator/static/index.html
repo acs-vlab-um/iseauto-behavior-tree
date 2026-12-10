@@ -390,9 +390,19 @@ async function refreshDetail() {
     <td class="num">${new Date(r.created_at).toLocaleTimeString("it-IT")}</td><td class="r num">${r.seed}</td>
     <td>${esc(r.map)}${r.num_shuttles ? ` · ${r.num_shuttles} shuttle` : ""}</td><td class="r num">${nf(r.traffic_density, 2)}</td>
     <td class="r num">${nf(r.accident_prob, 2)}</td><td class="r num">${r.passengers}</td>
-    <td><span class="tag"><span class="sw" style="background:${color(r.outcome)}"></span>${OUT_LABEL[r.outcome] || esc(r.outcome)}</span></td>
+    <td>${outcomeCell(r)}</td>
     <td class="r num">${nf(100 * r.route_completion)}%</td><td class="r num">${nf(r.wall_time_s, 1)} s</td></tr>`).join("")
     || `<tr><td colspan="9" class="empty">Ancora nessun episodio.</td></tr>`);
+}
+
+// Esito of an episode in the list: one swatch per shuttle and how many arrived, for fleet episodes.
+function outcomeCell(r) {
+  const sh = r.shuttle_outcomes || [];
+  if (sh.length < 2) return `<span class="tag"><span class="sw" style="background:${color(r.outcome)}"></span>${OUT_LABEL[r.outcome] || esc(r.outcome)}</span>`;
+  const ok = sh.filter(o => o === "success").length;
+  const tip = sh.map((o, k) => `shuttle ${k}: ${OUT_LABEL[o] || o}`).join(" · ");
+  return `<span class="tag" title="${esc(tip)}">${sh.map(o => `<span class="sw" style="background:${color(o)};margin-right:2px"></span>`).join("")}`
+    + `<span style="margin-left:4px">${ok}/${sh.length} arrivati</span></span>`;
 }
 
 function drawOutcomes(s) {
@@ -401,17 +411,20 @@ function drawOutcomes(s) {
   const parts = [["success", s.success_rate], ["collision", s.collision_rate], ["out_of_road", s.out_of_road_rate],
                  ["timeout", s.timeout_rate]].map(([o, r]) => [o, r || 0]);
   const rest = Math.max(0, 100 - parts.reduce((a, p) => a + p[1], 0)); if (rest > 0.05) parts.push(["other", rest]);
+  const fleet = s.shuttle_episodes > s.episodes;  // rates count every shuttle of multi-shuttle episodes
   const W = 600, H = 34, sv = svg(W, H); let x = 0;
   for (const [o, r] of parts) { if (r <= 0) continue; const w = W * r / 100;
     const rect = add(sv, "rect", { x: x + 1, y: 0, width: Math.max(w - 2, 1), height: H, rx: 4, fill: color(o) });
-    rect.addEventListener("mousemove", ev => showTip(ev, `<b>${OUT_LABEL[o]}</b><br>${nf(r, 1)}% di ${nf(s.episodes)} episodi`));
+    rect.addEventListener("mousemove", ev => showTip(ev, `<b>${OUT_LABEL[o]}</b><br>${nf(r, 1)}% di ${fleet ? nf(s.shuttle_episodes) + " esiti di shuttle" : nf(s.episodes) + " episodi"}`));
     rect.addEventListener("mouseleave", hideTip);
     if (w > 46) add(sv, "text", { x: x + w / 2, y: H / 2 + 4, "text-anchor": "middle", style: "fill:#fff;font-weight:600;font-size:12px" }, nf(r, 1) + "%");
     x += w; }
   box.replaceChildren(sv);
   const lg = document.createElement("div"); lg.className = "legend";
   lg.innerHTML = parts.map(([o, r]) => `<span><span class="sw" style="background:${color(o)}"></span>${OUT_LABEL[o]} <b class="num" style="margin-left:5px">${nf(r, 1)}%</b></span>`).join("")
-    + `<span class="muted">${nf(s.episodes)} episodi${s.errors ? `, ${s.errors} errori` : ""}</span>`;
+    + `<span class="muted">${fleet ? `${nf(s.shuttle_episodes)} esiti di shuttle in ${nf(s.episodes)} episodi` : `${nf(s.episodes)} episodi`}`
+    + `${s.errors ? `, ${s.errors} errori` : ""}</span>`
+    + (s.all_arrived_rate == null ? "" : `<span>tutti gli shuttle arrivati <b class="num" style="margin-left:5px">${nf(s.all_arrived_rate, 1)}%</b></span>`);
   box.appendChild(lg);
 }
 
@@ -429,15 +442,21 @@ const SHUTTLE_COLORS = ["#4c3fc8", "#c0398f", "#0e7c86", "#8a6d00", "#5b6573", "
 const fleetRun = () => (run?.shuttles?.length || 0) > 1;
 const seriesOf = k => run.telemetry.filter(p => (p.shuttle ?? 0) === k);
 const eventsOf = k => run.events.filter(e => (e.shuttle ?? 0) === k);
+// Simulated length of the whole episode: runs.sim_time_s is shuttle 0's, the episode goes on while any shuttle drives.
+function episodeSimTime() {
+  if (!run.shuttles || !run.shuttles.length || !run.steps) return run.sim_time_s;
+  return run.sim_time_s / run.steps * Math.max(...run.shuttles.map(x => x.steps));
+}
+
 async function openRun(id) {
   try { run = await api(`/runs/${id}`); }
   catch (e) { notify(/not found/.test(e.message) ? `L'episodio #${id} non esiste.` : e.message); return false; }
   stopPlay(); cursor = null; selShuttle = 0;
   $("episode").style.display = "";
   $("e-title").textContent = `#${run.id}`;
-  $("e-sub").innerHTML = `seed ${run.seed} · mappa ${esc(run.map)} · <span class="sw" style="background:${color(run.outcome)};vertical-align:-1px"></span>${OUT_LABEL[run.outcome] || esc(run.outcome)}`;
+  $("e-sub").innerHTML = `seed ${run.seed} · mappa ${esc(run.map)} · ` + outcomeCell({ outcome: run.outcome, shuttle_outcomes: (run.shuttles || []).map(x => x.outcome) });
   const kv = [["Esito", OUT_LABEL[run.outcome] || run.outcome], ["Percorso completato", nf(100 * run.route_completion) + "%"],
-    ["Durata simulata", nf(run.sim_time_s, 1) + " s"], ["Durata reale", nf(run.wall_time_s, 1) + " s"],
+    ["Durata simulata", nf(episodeSimTime(), 1) + " s"], ["Durata reale", nf(run.wall_time_s, 1) + " s"],
     ["Distanza", nf(run.distance_m) + " m"], ["Velocità max / media", `${nf(run.max_speed_kmh, 1)} / ${nf(run.mean_speed_kmh, 1)} km/h`],
     ["Decelerazione max", nf(run.max_decel_mps2, 1) + " m/s²"], ["Distanza minima", run.min_dist_m == null ? "–" : nf(run.min_dist_m, 1) + " m"],
     ["Traffico / incidenti", `${nf(run.traffic_density, 2)} / ${nf(run.accident_prob, 2)}`], ["Passeggeri (massa)", `${run.passengers} (${nf(run.ego_mass_kg)} kg)`],
@@ -495,16 +514,21 @@ function drawRun() {
 }
 
 function drawMap(tel) {
-  const box = $("e-map"), W = Math.max(box.clientWidth, 280), H = 330, P = 16;
+  const box = $("e-map"), W = Math.max(box.clientWidth, 280), P = 16, LW = 78;
+  const ids = [...new Set(tel.map(p => p.shuttle ?? 0))].sort((a, b) => a - b), fleet = fleetRun();
+  // fleet legend in its own band above the map, so it never covers a trajectory
+  const perRow = Math.max(1, Math.floor((W - 2 * P + LW - 72) / LW));
+  const LH = fleet ? Math.ceil(ids.length / perRow) * 16 + 8 : 0;
+  const H = 330 + LH, top = P + LH + 10;  // +10: room for the start labels drawn above the first point
   const xs = tel.map(p => p.x), ys = tel.map(p => p.y);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const k = Math.min((W - 2 * P) / Math.max(x1 - x0, 1), (H - 2 * P) / Math.max(y1 - y0, 1));
-  const ox = (W - k * (x1 - x0)) / 2, oy = (H - k * (y1 - y0)) / 2;
+  const k = Math.min((W - 2 * P) / Math.max(x1 - x0, 1), (H - top - P) / Math.max(y1 - y0, 1));
+  const ox = (W - k * (x1 - x0)) / 2, oy = P + (H - top - P - k * (y1 - y0)) / 2;
   const X = x => ox + k * (x - x0), Y = y => H - (oy + k * (y - y0)); // MetaDrive y up -> SVG y down
   const s = svg(W, H);
   add(s, "rect", { x: 0, y: 0, width: W, height: H, rx: 8, fill: "#f7f8fa" });
-  const ids = [...new Set(tel.map(p => p.shuttle ?? 0))].sort((a, b) => a - b);
-  const fleet = fleetRun(), order = [...ids.filter(k => k !== selShuttle), ...ids.filter(k => k === selShuttle)]; // selected on top
+  if (fleet) add(s, "line", { x1: P, x2: W - P, y1: P + LH - 2, y2: P + LH - 2, stroke: cssVar("--line") });
+  const order = [...ids.filter(k => k !== selShuttle), ...ids.filter(k => k === selShuttle)]; // selected on top
   const lineColor = k => fleet ? SHUTTLE_COLORS[k % SHUTTLE_COLORS.length] : cssVar("--accent");
   const outcomeOf = k => fleet ? run.shuttles.find(x => x.shuttle === k)?.outcome : run.outcome;
   const labels = [];  // start labels already placed: stack a label above any it would overlap
@@ -528,10 +552,9 @@ function drawMap(tel) {
     m.addEventListener("mouseleave", hideTip);
   }
   if (fleet) {  // legend: identity never by colour alone (start labels carry the number too)
-    let lx = P, ly = P;
-    for (const k of ids) { if (lx + 72 > W - P) { lx = P; ly += 16; }  // wrap to a new row
+    ids.forEach((k, i) => { const lx = P + (i % perRow) * LW, ly = P + Math.floor(i / perRow) * 16;
       add(s, "line", { x1: lx, x2: lx + 14, y1: ly, y2: ly, stroke: lineColor(k), "stroke-width": 3 });
-      add(s, "text", { x: lx + 18, y: ly + 4, style: "fill:" + cssVar("--ink2") }, `shuttle ${k}`); lx += 78; }
+      add(s, "text", { x: lx + 18, y: ly + 4, style: "fill:" + cssVar("--ink2") }, `shuttle ${k}`); });
   }
   const dots = Object.fromEntries(ids.map(k => [k, add(s, "circle", { r: k === selShuttle || !fleet ? 6 : 4.5,
     fill: fleet ? lineColor(k) : cssVar("--ink"), stroke: "#fff", "stroke-width": 2, visibility: "hidden" })]));

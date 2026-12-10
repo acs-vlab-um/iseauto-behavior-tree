@@ -116,6 +116,7 @@ def test_recent_and_run_detail(client, campaign_id):
     run_id = _store_one_run(campaign_id)
     recent = client.get(f"/campaigns/{campaign_id}/recent").json()
     assert [r["run_id"] for r in recent] == [run_id] and recent[0]["outcome"] == "success"
+    assert recent[0]["shuttle_outcomes"] == []  # single-shuttle episode
     run = client.get(f"/runs/{run_id}").json()
     assert run["campaign_id"] == campaign_id and [p["step"] for p in run["telemetry"]] == [5, 10]
     assert run["events"][0]["kind"] == "crash_vehicle" and run["shuttles"] == []

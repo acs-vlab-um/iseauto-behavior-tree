@@ -69,13 +69,37 @@ def pct(k, n):
     return f"{100 * k / n:.1f}% [{100 * lo:.1f}, {100 * hi:.1f}]"
 
 
-def outcome_table(df, by, labels=None):
+BOOT = 4000  # bootstrap resamples for cluster intervals
+
+
+def cluster_ci(hit, cluster, rng):
+    """95% percentile bootstrap of a share when observations come in clusters (the shuttles of one
+    episode share traffic and map): whole clusters are resampled, so the interval accounts for the
+    correlation inside an episode, which a Wilson interval over the single shuttles ignores."""
+    df = pd.DataFrame({"hit": np.asarray(hit, dtype=float), "c": np.asarray(cluster)})
+    agg = df.groupby("c").hit.agg(["sum", "count"])
+    k, n = agg["sum"].to_numpy(), agg["count"].to_numpy()
+    idx = rng.integers(0, len(agg), size=(BOOT, len(agg)))
+    shares = k[idx].sum(axis=1) / n[idx].sum(axis=1)
+    return np.percentile(shares, 2.5), np.percentile(shares, 97.5)
+
+
+def outcome_table(df, by, labels=None, cluster=None):
+    """Outcome shares per group with 95% intervals: Wilson, or a bootstrap over `cluster` (column)
+    when several rows belong to the same episode."""
     rows = ["| " + by + " | n | " + " | ".join(OUTCOME_LABELS[o] for o in OUTCOMES) + " |",
             "|---|---|" + "---|" * len(OUTCOMES)]
     for key, g in df.groupby(by, sort=False, observed=True):
         name = labels.get(key, key) if labels else key
-        rows.append(f"| {name} | {len(g)} | " + " | ".join(pct((g.outcome == o).sum(), len(g)) for o in OUTCOMES)
-                    + " |")
+        cells = []
+        for o in OUTCOMES:
+            hit = (g.outcome == o)
+            if cluster is None:
+                cells.append(pct(int(hit.sum()), len(g)))
+            else:
+                lo, hi = cluster_ci(hit, g[cluster], np.random.default_rng(0))
+                cells.append(f"{100 * hit.mean():.1f}% [{100 * lo:.1f}, {100 * hi:.1f}]")
+        rows.append(f"| {name} | {len(g)} | " + " | ".join(cells) + " |")
     return rows
 
 
@@ -482,13 +506,14 @@ def telemetry_section():
 
 # ---------------------------------------------------------------- fleet
 FLEET = "stress-fleet"
+FLEETS = (FLEET, "stress-fleet-more")  # 1/3/5 shuttles on seeds 10-109, 1/5 on 110-309
 
 
 def fleet_section():
     """Several shuttles in the same scene (fleet.py): every shuttle's outcome, from v_shuttle_results."""
     with psycopg.connect(DB) as conn:
         cur = conn.execute("SELECT seed, num_shuttles, shuttle, outcome, steps, crash_with "
-                           "FROM v_shuttle_results WHERE campaign_id = %s", (FLEET,))
+                           "FROM v_shuttle_results WHERE campaign_id = ANY(%s)", (list(FLEETS),))
         sh = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
     if sh.empty:
         return
@@ -497,14 +522,17 @@ def fleet_section():
     sh["success"] = (sh.outcome == "success").astype(int)
     sizes = sorted(sh.num_shuttles.unique())
     seeds = sorted(sh.seed.unique())
+    per_size = {n: sh[sh.num_shuttles == n].seed for n in sizes}
     md.extend(["## 8. Più shuttle nella stessa scena", "",
-               f"{len(seeds)} scenari della baseline (seed {min(seeds)}-{max(seeds)}) con "
-               + ", ".join(str(n) for n in sizes) + " shuttle in colonna (ambiente multi-agente di MetaDrive; "
-               "la condizione con 1 shuttle usa lo stesso ambiente).", "",
+               "Scenari della baseline (5 blocchi, traffico 0,14) con "
+               + ", ".join(f"{n} shuttle ({s.nunique()} seed, {s.min()}-{s.max()})" for n, s in per_size.items())
+               + " in colonna (ambiente multi-agente di MetaDrive; la condizione con 1 shuttle usa lo stesso "
+               "ambiente).", "",
                "### Esito di tutti gli shuttle", "",
-               "Gli shuttle dello stesso episodio non sono indipendenti: gli intervalli sono indicativi.", ""])
+               "Gli shuttle dello stesso episodio condividono traffico e mappa, quindi non sono indipendenti: "
+               f"gli intervalli sono bootstrap per episodio ({BOOT} ricampionamenti degli episodi interi).", ""])
     sh["flotta"] = sh.num_shuttles.map(lambda n: f"{n} shuttle")
-    md.extend(outcome_table(sh.sort_values(["num_shuttles", "seed", "shuttle"]), "flotta"))
+    md.extend(outcome_table(sh.sort_values(["num_shuttles", "seed", "shuttle"]), "flotta", cluster="seed"))
 
     md.extend(["", "### Collisioni con un veicolo: con chi", "",
                "Veicolo più vicino nel passo precedente l'urto.", "",
@@ -552,6 +580,7 @@ def fleet_section():
 
 # ---------------------------------------------------------------- fleet: convoy vs spread layout
 SPREAD = "stress-fleet-spread"
+SPREADS = (SPREAD, "stress-fleet-spread-more")
 LAYOUT_LABEL = {"convoy": "colonna", "spread": "partenze diverse"}
 
 
@@ -559,26 +588,31 @@ def fleet_spread_section():
     """stress-fleet-spread (fleet_layout "spread") against the convoy runs of stress-fleet on the same seeds."""
     with psycopg.connect(DB) as conn:
         cur = conn.execute("SELECT campaign_id, seed, num_shuttles, shuttle, outcome, crash_with "
-                           "FROM v_shuttle_results WHERE campaign_id IN (%s, %s)", (FLEET, SPREAD))
+                           "FROM v_shuttle_results WHERE campaign_id = ANY(%s)", (list(FLEETS + SPREADS),))
         sh = pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
-    sp = sh[sh.campaign_id == SPREAD]
+    sh["layout"] = np.where(sh.campaign_id.isin(SPREADS), "spread", "convoy")
+    sp = sh[sh.layout == "spread"]
     if sp.empty:
         return
     if (sp.outcome == "error").any():
         raise SystemExit("error outcomes in the spread fleet campaign: retry or exclude them first")
     seeds = sorted(sp.seed.unique())
     sh = sh[sh.seed.isin(seeds)].copy()
-    sh["layout"] = np.where(sh.campaign_id == SPREAD, "spread", "convoy")
     sh["success"] = (sh.outcome == "success").astype(int)
     sizes = sorted(sp.num_shuttles.unique())
     md.extend(["", "### Partenze e destinazioni diverse", "",
-               f"Stessi {len(seeds)} scenari con " + " e ".join(str(n) for n in sizes) + " shuttle: in colonna "
-               f"(`{FLEET}`) e con partenze e destinazioni diverse (`{SPREAD}`). Lo shuttle 0 ha la stessa partenza "
-               "e la stessa destinazione nelle due disposizioni; gli altri entrano dalle strade laterali.", ""])
-    sub = sh[sh.num_shuttles.isin(sizes)].copy()
+               "Stessi scenari in colonna e con partenze e destinazioni diverse: "
+               + ", ".join(f"{n} shuttle su {sp[sp.num_shuttles == n].seed.nunique()} seed" for n in sizes)
+               + ". Lo shuttle 0 ha la stessa partenza e la stessa destinazione nelle due disposizioni; gli altri "
+               "entrano dalle strade laterali. Intervalli bootstrap per episodio.", ""])
+    # each size on the seeds where it has both layouts
+    both = {n: set(sp[sp.num_shuttles == n].seed) & set(sh[(sh.num_shuttles == n) & (sh.layout == "convoy")].seed)
+            for n in sizes}
+    sub = sh[[n in both and s in both[n] for n, s in zip(sh.num_shuttles, sh.seed)]].copy()
     sub["gruppo"] = sub.num_shuttles.astype(str) + " shuttle, " + sub.layout.map(LAYOUT_LABEL)
     sub = sub.sort_values(["num_shuttles", "layout", "seed", "shuttle"])
-    md.extend(["Esito di tutti gli shuttle:", ""] + outcome_table(sub, "gruppo"))
+    sub["episode"] = sub.gruppo + ":" + sub.seed.astype(str)
+    md.extend(["Esito di tutti gli shuttle:", ""] + outcome_table(sub, "gruppo", cluster="episode"))
     md.extend(["", "| flotta | disposizione | collisioni con veicoli | con un altro shuttle | episodi con tutti arrivati |",
                "|---|---|---|---|---|"])
     for n in sizes:

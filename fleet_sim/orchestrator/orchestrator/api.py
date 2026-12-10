@@ -211,7 +211,9 @@ def recent_runs(campaign_id: str, limit: int = Query(20, ge=1, le=200)):
         return conn.execute(
             """SELECT r.id AS run_id, r.created_at, j.seed, j.map, j.traffic_density, j.accident_prob,
                       j.passengers, j.policy, j.num_shuttles, r.outcome, r.route_completion,
-                      r.wall_time_s, r.worker_id
+                      r.wall_time_s, r.worker_id,
+                      ARRAY(SELECT s.outcome FROM shuttle_runs s WHERE s.run_id = r.id
+                            ORDER BY s.shuttle) AS shuttle_outcomes
                FROM runs r JOIN jobs j ON j.id = r.job_id
                WHERE j.campaign_id = %s ORDER BY r.created_at DESC, r.id DESC LIMIT %s""",
             (campaign_id, limit)).fetchall()

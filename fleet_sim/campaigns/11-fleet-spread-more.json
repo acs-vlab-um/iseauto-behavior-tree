@@ -1,0 +1,11 @@
+{
+  "id": "stress-fleet-spread-more",
+  "name": "Different starts and destinations: 200 more scenarios",
+  "description": "Extends stress-fleet-spread with seeds 110-309: 5 shuttles in the 'spread' layout, paired with the convoy and 1-shuttle runs of stress-fleet-more on the same seeds.",
+  "generator": {
+    "type": "grid",
+    "seeds": {"start": 110, "count": 200},
+    "params": {"num_shuttles": [5]},
+    "fixed": {"map": 5, "traffic_density": 0.14, "horizon": 2000, "fleet_layout": "spread"}
+  }
+}

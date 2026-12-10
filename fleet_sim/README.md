@@ -61,6 +61,9 @@ Submit with `python campaigns/submit.py campaigns/0*.json` (stdlib only; campaig
 | `stress-random-scenarios` | 2500 | 50 scenarios drawn from the parameter space allowed to the LLM, same seeds | Are LLM scenarios more critical than random ones? |
 | `stress-fleet` | 300 | baseline seeds 10–109 with 1, 3 and 5 shuttles in the same scene | Feasibility of a fleet in one scene; effect of the other shuttles |
 | `stress-fleet-spread` | 200 | same seeds, 3 and 5 shuttles, `fleet_layout: "spread"` | Convoy vs different starts and destinations (paired with `stress-fleet`) |
+| `stress-fleet-more` | 400 | seeds 110–309, 1 and 5 shuttles in convoy | Extends `stress-fleet`: 300 paired scenarios for the 5-shuttle comparison |
+| `stress-fleet-spread-more` | 200 | seeds 110–309, 5 shuttles, `fleet_layout: "spread"` | Extends `stress-fleet-spread` on the same seeds |
+| `timeout-check` | 92 | every job that timed out above, horizon doubled | Does the horizon cut off shuttles that would have arrived, or are they stuck? |
 
 `stress-factorial` and `stress-random` (without `-v2`) were run with worker 0.1.0, where the passenger mass
 did not reach the physics (see `vehicle.py`); their passenger effect is not valid and they are kept only for
@@ -110,7 +113,8 @@ also works offline):
   (`docker compose up -d --scale worker=12`), then choose how many are active.
 * **Episodes per minute** over the last 30 minutes, all campaigns (`GET /throughput`).
 * **Campaigns**: progress, throughput, estimated end and success rate; per campaign the outcome
-  distribution, the latest episodes, cancel and retry.
+  distribution, the latest episodes, cancel and retry. In multi-shuttle campaigns the rates count
+  every shuttle (one outcome per shuttle per episode), next to the share of episodes where all arrived.
 * **New campaign**: a grid form (seeds, map, traffic, accidents, passengers, policy, profile, shuttles,
   horizon) or any generator as JSON, also starting from the definitions in `campaigns/` (`GET /templates`).
   *Verify* counts the episodes without queueing them (`POST /campaigns/preview`).
@@ -134,7 +138,7 @@ docker compose exec orchestrator python -m pytest -q tests
 
 The schema is only applied when the `pgdata` volume is created. Existing databases are updated with the
 scripts in `db/migrations/` (keeps the results), in order, e.g.
-`docker compose exec -T db psql -U iseauto -d iseauto < db/migrations/004_shuttle_series.sql`.
+`docker compose exec -T db psql -U iseauto -d iseauto < db/migrations/005_fleet_summary.sql`.
 
 A job is a JSON object, e.g. `{"seed": 3, "map": "OXCS", "traffic_density": 0.2, "passengers": 4}`.
 See `JobSpec` for all fields and their validation.
